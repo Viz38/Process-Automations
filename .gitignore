@@ -1,0 +1,72 @@
+# Testing, Scratch Scripts & Local Clasp Workspaces (Mandatory rule)
+Temp_Test/
+Test/
+
+# Local Documentation & Changelogs (Do not push to remote)
+docs/
+GEMINI.md
+CHANGELOG.md
+
+# Local Ops & Apps Script Files (Do not push to remote)
+cloudssh.sh
+status_dashboard.gs
+.clasp.json
+.claspignore
+appsscript.json
+
+# Runtime Sheet State & Legacy Sheet Folders (live CSVs, SQLite WAL, Logs, generated runner.sh)
+runtime/
+Sheet1/
+Sheet2/
+Sheet3/
+Sheet4/
+Sheet*/runner.sh
+
+# State, Cache & Orchestration Runtime Files
+.progress.json
+.progress.json.tmp.*
+.stop_requested
+.flush_requested
+*.lock
+.*.json
+*.csv
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.xlsx
+
+# Logs
+Logs/
+*.log
+*.logs
+
+# Python Bytecode, Environments & Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+env/
+venv/
+
+# Environment & Sensitive Credentials
+.env*
+*.env
+*.bak
+.env.bak*
+*.json
+*run_cache.json
+*.run_cache.json
+*creds*.json
+creds.json
+*service_account*.json
+credentials*.json
+.execution_state.json
+*.execution_state.json
+*.pem
+*.key
+*.cert
+
+# OS & Tooling Artifacts
+.DS_Store
+.playwright-mcp/

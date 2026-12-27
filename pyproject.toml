@@ -1,0 +1,49 @@
+[project]
+name = "discovery-engine"
+version = "0.1.0"
+description = "Tracxn Discovery Engine Fleet"
+requires-python = ">=3.10"
+dependencies = [
+    "aiohttp",
+    "beautifulsoup4",
+    "certifi",
+    "fastapi",
+    "google-api-python-client",
+    "google-auth",
+    "google-auth-httplib2",
+    "google-auth-oauthlib",
+    "gspread",
+    "gspread-asyncio",
+    "lxml",
+    "numpy",
+    "oauth2client",
+    "openpyxl",
+    "pandas",
+    "psutil",
+    "pydantic",
+    "pydantic-settings",
+    "python-dotenv",
+    "pytz",
+    "pyyaml",
+    "requests",
+    "curl_cffi",
+    "httpx",
+    "tld",
+    "uvicorn[standard]",
+    "websockets",
+    "zstandard",
+    "pytest",
+    "pytest-asyncio",
+    "scrapling",
+    "camoufox",
+    "playwright"
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["Temp_Test/tests"]
+python_files = ["test_*.py"]
+asyncio_mode = "auto"
