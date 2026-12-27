@@ -723,6 +723,11 @@ async def dispatch_job_generation_for_sheets(sheet_nums: List[int]) -> bool:
     targets = sorted({int(n) for n in (sheet_nums or [])})
     if not targets:
         return False
+    if os.getenv("SKIP_PRECRAWL_TC_JOBS", "false").strip().lower() == "true":
+        logger.info(
+            f"ℹ️ [Desktop TC Job Gen] SKIP_PRECRAWL_TC_JOBS=true; skipping TC Job ID generation for sheets {targets}."
+        )
+        return False
     rt_root = resolve_runtime_root(BASE_DIR)
     coord_num = targets[0]
     coord_node = FLEET_NODES[coord_num]

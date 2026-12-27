@@ -730,7 +730,8 @@ async def publish_cdp_to_tracxn_async(
                     ) as lr:
                         if lr.status == 200:
                             ctype = str(lr.headers.get("Content-Type") or "image/png").split(";")[0].strip().lower()
-                            img_b = await lr.content.read(5 * 1024 * 1024)
+                            from fwd_engine.core.http_utils import read_bounded_bytes
+                            img_b = await read_bounded_bytes(lr.content, 5 * 1024 * 1024)
                             if img_b and _looks_like_image_bytes(img_b):
                                 s3_u = await upload_logo_to_s3_async(img_b, domain, ctype, active_sess, write_tok)
                                 if s3_u:
@@ -1236,7 +1237,8 @@ async def fetch_about_contact_subpages_async(
             ) as resp:
                 if resp.status != 200:
                     return None, ""
-                raw_b = await resp.content.read(524_288)
+                from fwd_engine.core.http_utils import read_bounded_bytes
+                raw_b = await read_bounded_bytes(resp.content, 524_288)
                 sub_html = raw_b.decode("utf-8", errors="replace") if raw_b else ""
                 if not sub_html:
                     return None, ""
@@ -1757,7 +1759,8 @@ async def validate_logo_url_async(
             ctype = str(resp.headers.get("Content-Type", "")).lower()
             if "text/html" in ctype or "application/json" in ctype:
                 return VAL_NOT_FOUND
-            img_bytes = await resp.content.read(5 * 1024 * 1024)
+            from fwd_engine.core.http_utils import read_bounded_bytes
+            img_bytes = await read_bounded_bytes(resp.content, 5 * 1024 * 1024)
             if "image/" in ctype or _looks_like_image_bytes(img_bytes[:256] if img_bytes else b""):
                 final_u = str(resp.url) or clean_url
                 if tracxn_token and img_bytes:

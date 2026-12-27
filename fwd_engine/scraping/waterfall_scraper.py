@@ -1513,7 +1513,8 @@ class WaterfallScraper:
                     ctype = str(resp.headers.get("Content-Type", "") or "").lower()
                     if any(ctype.startswith(p) for p in _BINARY_CONTENT_PREFIXES):
                         return None, "", None
-                    raw_bytes = await resp.content.read(MAX_HTTP_BODY_BYTES)
+                    from fwd_engine.core.http_utils import read_bounded_bytes
+                    raw_bytes = await read_bounded_bytes(resp.content, MAX_HTTP_BODY_BYTES)
                     text = decode_html_bytes(raw_bytes, ctype) if raw_bytes else ""
                     if text and text.strip():
                         return text, "HTTP", None
@@ -1778,25 +1779,45 @@ class WaterfallScraper:
             logger.info(f"Fast-failing domain {domain_clean} ({method}).")
             return "", str(method).upper()
 
-        # Fallback to HTTP if HTTPS failed completely (and not a permanent DNS error).
-        # Use http_only=True so dead/blackholed hosts do NOT burn a second 70s full browser waterfall (140s -> 12-75s).
-        if not html and start_url.startswith("https://"):
+        # Parse HTTPS result before deciding HTTP fallback: shared cPanel/GoDaddy hosts often serve
+        # a <400c "Coming Soon" / default SSL vhost placeholder on https:// while http:// serves the real site!
+        main_text = ""
+        inner_links: List[str] = []
+        https_parked = False
+        if html:
+            main_text, inner_links = await self._get_or_parse_html(html, start_url)
+            https_parked = is_parked_domain(html, main_text)
+
+        # Fallback to HTTP if HTTPS failed, returned <400 chars, or served a parked/default SSL placeholder.
+        # Keep http_only=True so dead/blackholed hosts do NOT burn a second 70s full browser waterfall.
+        if start_url.startswith("https://") and (not html or len(main_text.strip()) < 400 or https_parked):
             http_fallback = "http://" + start_url[8:]
-            html, method = await self.fetch(session, http_fallback, min_clean_chars=400, http_only=True)
-            if str(method or "").upper() in ("FAILED_DNS", "REDIRECTING"):
-                return "", str(method).upper()
-            if html:
-                start_url = http_fallback
+            http_html, http_method = await self.fetch(session, http_fallback, min_clean_chars=400, http_only=True)
+            if not html and str(http_method or "").upper() in ("FAILED_DNS", "REDIRECTING"):
+                return "", str(http_method).upper()
+            if http_html:
+                http_text, http_links = await self._get_or_parse_html(http_html, http_fallback)
+                http_parked = is_parked_domain(http_html, http_text)
+                if not http_parked and (
+                    not html
+                    or https_parked
+                    or len(http_text.strip()) > len(main_text.strip())
+                ):
+                    html = http_html
+                    method = http_method
+                    start_url = http_fallback
+                    main_text = http_text
+                    inner_links = http_links
+                    https_parked = False
 
         if not html:
             return "", "FAILED"
 
-        main_text, inner_links = await self._get_or_parse_html(html, start_url)
         html_sections: List[str] = [html[:_MAX_LAST_HTML_CHARS]]
         html_total_len = len(html_sections[0])
 
         # Check for parked domain
-        if is_parked_domain(html, main_text):
+        if https_parked:
             logger.info(f"Domain {domain_clean} identified as parked domain.")
             return "", "PARKED_DOMAIN"
 
@@ -1903,11 +1924,18 @@ class WaterfallScraper:
                 "error_reason": "Website not working (DNS resolution failed)",
             }
 
-        if not html and start_url.startswith("https://"):
+        main_text = ""
+        inner_links: List[str] = []
+        https_parked = False
+        if html:
+            main_text, inner_links = await self._get_or_parse_html(html, start_url)
+            https_parked = is_parked_domain(html, main_text)
+
+        if start_url.startswith("https://") and (not html or len(main_text.strip()) < 400 or https_parked):
             http_fallback = "http://" + start_url[8:]
             self._final_urls.pop(http_fallback, None)
-            html, method = await self.fetch(session, http_fallback, min_clean_chars=100, http_only=True)
-            if str(method or "").upper() == "REDIRECTING":
+            http_html, http_method = await self.fetch(session, http_fallback, min_clean_chars=100, http_only=True)
+            if not html and str(http_method or "").upper() == "REDIRECTING":
                 final_url = self._final_urls.get(http_fallback) or getattr(self, "last_final_url", "") or ""
                 dest_host = self._root_host(final_url)
                 return {
@@ -1918,7 +1946,7 @@ class WaterfallScraper:
                     "urls": [],
                     "error_reason": f"External redirect to {dest_host or final_url}",
                 }
-            if method == "FAILED_DNS":
+            if not html and http_method == "FAILED_DNS":
                 return {
                     "status": "NOT_WORKING",
                     "dns_failed": True,
@@ -1927,8 +1955,20 @@ class WaterfallScraper:
                     "urls": [],
                     "error_reason": "Website not working (DNS resolution failed)",
                 }
-            if html:
-                start_url = http_fallback
+            if http_html:
+                http_text, http_links = await self._get_or_parse_html(http_html, http_fallback)
+                http_parked = is_parked_domain(http_html, http_text)
+                if not http_parked and (
+                    not html
+                    or https_parked
+                    or len(http_text.strip()) > len(main_text.strip())
+                ):
+                    html = http_html
+                    method = http_method
+                    start_url = http_fallback
+                    main_text = http_text
+                    inner_links = http_links
+                    https_parked = False
 
         if not html:
             # DNS is alive, local HTTP probe was blocked/timed-out (e.g. WAF/403) -> escalate to Tech Crawler!
@@ -1941,8 +1981,7 @@ class WaterfallScraper:
                 "error_reason": "Local HTTP probe blocked/empty; escalating to Tech Crawler",
             }
 
-        main_text, inner_links = await self._get_or_parse_html(html, start_url)
-        if is_parked_domain(html, main_text):
+        if https_parked:
             return {
                 "status": "PARKED",
                 "dns_failed": False,

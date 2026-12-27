@@ -48,11 +48,6 @@ except Exception:
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-_CPT_DATA_DIR = (
-    BASE_DIR / "Temp_Test" / "cpt_pipeline_new"
-    if (BASE_DIR / "Temp_Test" / "cpt_pipeline_new").is_dir()
-    else BASE_DIR
-)
 
 
 def _resolve_cpt_data_file(filename: str, env_key: str = "") -> Path:
@@ -60,9 +55,14 @@ def _resolve_cpt_data_file(filename: str, env_key: str = "") -> Path:
         env_val = os.getenv(env_key, "").strip()
         if env_val:
             return Path(env_val)
-    cand = _CPT_DATA_DIR / filename
-    if cand.exists():
-        return cand
+    for base_dir in (
+        BASE_DIR / "Temp_Test" / "cpt_pipeline_new",
+        BASE_DIR / "cpt_pipeline_new",
+        BASE_DIR,
+    ):
+        cand = base_dir / filename
+        if cand.exists():
+            return cand
     return BASE_DIR / filename
 
 
@@ -1463,7 +1463,8 @@ async def _fetch_about_contact_subpages(
             async with session.get(u, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0), ssl=False) as resp:
                 if not (200 <= resp.status < 300):
                     return None, ""
-                raw_b = await resp.content.read(MAX_CDP_SUBPAGE_BYTES)
+                from fwd_engine.core.http_utils import read_bounded_bytes
+                raw_b = await read_bounded_bytes(resp.content, MAX_CDP_SUBPAGE_BYTES)
                 sub_html = raw_b.decode("utf-8", errors="replace") if raw_b else ""
                 if not sub_html or len(sub_html) < 100:
                     return None, ""
@@ -2916,7 +2917,8 @@ async def _upload_logo_to_tracxn_s3(
             if img_resp.status != 200:
                 await img_resp.read()
                 return ""
-            img_bytes = await img_resp.content.read(5 * 1024 * 1024)
+            from fwd_engine.core.http_utils import read_bounded_bytes
+            img_bytes = await read_bounded_bytes(img_resp.content, 5 * 1024 * 1024)
             ctype = (img_resp.headers.get("Content-Type") or "image/png").split(";")[0].strip().lower()
     except Exception:
         return ""

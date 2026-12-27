@@ -468,7 +468,8 @@ class TechCrawlerClient:
                     timeout=aiohttp.ClientTimeout(total=20),
                 ) as resp:
                     if resp.status == 200:
-                        raw_b = await resp.content.read(max(1024, int(max_bytes)))
+                        from fwd_engine.core.http_utils import read_bounded_bytes
+                        raw_b = await read_bounded_bytes(resp.content, max(1024, int(max_bytes)))
                         return raw_b.decode("utf-8", errors="replace") if raw_b else ""
                     elif resp.status in (403, 404):
                         await resp.read()

@@ -370,7 +370,8 @@ async def discover_site_urls(
                 ssl=False,
             ) as resp:
                 if resp.status == 200:
-                    raw_xml = await resp.content.read(_MAX_SITEMAP_BYTES)
+                    from fwd_engine.core.http_utils import read_bounded_bytes
+                    raw_xml = await read_bounded_bytes(resp.content, _MAX_SITEMAP_BYTES)
                     xml_text = raw_xml.decode("utf-8", errors="replace") if raw_xml else ""
                     for loc in re.findall(r"<loc>\s*(https?://[^<\s]+)\s*</loc>", xml_text, re.I):
                         _add(loc.strip())

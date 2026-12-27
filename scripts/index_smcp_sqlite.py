@@ -141,12 +141,26 @@ def index_smcp_database(db_path: str, batch_size: int = 50000) -> Dict[str, Any]
         conn.close()
 
 
+def _default_smcp_db_path() -> str:
+    env_p = os.getenv("SMCP_LOOKUP_DB", "").strip()
+    if env_p:
+        return env_p
+    for cand in (
+        ROOT_DIR / "smcp_lookup.sqlite3",
+        ROOT_DIR / "cpt_pipeline_new" / "smcp_lookup.sqlite3",
+        ROOT_DIR / "Temp_Test" / "cpt_pipeline_new" / "smcp_lookup.sqlite3",
+    ):
+        if cand.exists():
+            return str(cand)
+    return str(ROOT_DIR / "smcp_lookup.sqlite3")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Add B-tree indexes to smcp_lookup.sqlite3")
     parser.add_argument(
         "--db",
-        default=str(ROOT_DIR / "smcp_lookup.sqlite3"),
-        help="Path to smcp_lookup.sqlite3 (default: <repo>/smcp_lookup.sqlite3)",
+        default=_default_smcp_db_path(),
+        help="Path to smcp_lookup.sqlite3 (auto-detects root, cpt_pipeline_new/, or Temp_Test/cpt_pipeline_new/)",
     )
     parser.add_argument("--batch-size", type=int, default=50000)
     args = parser.parse_args()
