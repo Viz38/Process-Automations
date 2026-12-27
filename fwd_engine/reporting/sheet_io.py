@@ -246,13 +246,17 @@ def persist_local_sheet_csv(sheet_dir: str, rows: List[List[Any]]) -> bool:
 
 
 def _format_sheet_cell(val: Any) -> Any:
-    """Truncate oversized strings and preserve leading '+' on E.164 phones under USER_ENTERED."""
+    """Truncate oversized strings and force text storage for E.164 phones & numeric/scientific 24-hex IDs under USER_ENTERED."""
     if val is None:
         return ""
     if isinstance(val, str):
         if len(val) > 49000:
             val = val[:49000]
         if val.startswith("+") and re.match(r"^\+\d+(?:\s*,\s*\+\d+)*$", val):
+            return f"'{val}"
+        # Prevent Google Sheets USER_ENTERED from coercing all-digit or `digits[eE]digits`
+        # 24-hex ObjectIds (e.g. `650e1234...` -> `6.50E+22` float64, losing trailing hex digits).
+        if len(val) == 24 and re.fullmatch(r"\d+(?:[eE]\d+)?", val):
             return f"'{val}"
     return val
 

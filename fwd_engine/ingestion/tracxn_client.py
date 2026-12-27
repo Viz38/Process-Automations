@@ -101,6 +101,11 @@ class TracxnClient:
         token: Optional[str] = None,
         strict_token: bool = False,
     ) -> str:
+        if "domainProfileId" in (payload or {}):
+            raw_dp = str(payload.get("domainProfileId") or "").strip()
+            if not (len(raw_dp) == 24 and all(c in "0123456789abcdefABCDEF" for c in raw_dp)):
+                logger.warning(f"Skipping Tracxn PUT {url}: invalid/corrupted domainProfileId={raw_dp!r} (expected 24-hex).")
+                return "INVALID_ID"
         if is_tracxn_write_cutoff_window() or is_5am_ist_cutoff():
             logger.info(f"⏰ [23:45 IST Tracxn Cutoff] Skipping outbound PUT {url}")
             return "NO"

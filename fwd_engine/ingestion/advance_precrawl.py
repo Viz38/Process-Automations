@@ -1624,7 +1624,7 @@ def load_precrawl_to_sheet(sheet_id: str, folder: str, chunk_size: int = 500) ->
                 start_r = 3 + i
                 end_r = 2 + i + len(chunk)
                 range_name = f"A{start_r}:BJ{end_r}"
-                retry_call(lambda rn=range_name, ch=chunk: ws.update(range_name=rn, values=ch, value_input_option="USER_ENTERED"), max_retries=8, delay=2)
+                retry_call(lambda rn=range_name, ch=chunk: ws.update(range_name=rn, values=ch, value_input_option="RAW"), max_retries=8, delay=2)
                 logger.info(f"  Written chunk {i + len(chunk)}/{total_rows} ({range_name})")
                 time.sleep(1.0)
 
