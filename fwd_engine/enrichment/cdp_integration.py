@@ -2197,7 +2197,37 @@ async def run_cdp_for_domain_async(
     published_status = _existing(COL_PUBLISHED_STATUS)
     contact_details = ""
 
-    # Tier 1 (Lowest Cost): Parallelize independent SMCP SQLite lookup + HTML signal extraction
+    # Strict 6-tier source-of-truth priority:
+    #   1. LinkedIn (via Railway — find Li first from raw/scraped data, overwrite lower tiers on match)
+    #   2. Downloaded Data (smcp_lookup.sqlite3 + live Tracxn SMCP API)
+    #   3. Website scrape data (HTML meta, /about+/contact subpages, Gemini/NIM extraction)
+    #   4. DDGS / 5. Serper (search for LinkedIn whenever missing, validate via Railway)
+    #   6. 3rd Party Enrichment (CompanyEnrich, only for still-missing fields)
+    checked_li_keys: set = set()
+
+    async def _try_railway_override(li_url: str) -> None:
+        nonlocal company_name, fy, address, logo
+        li_s = str(li_url or "").strip().lower().rstrip("/")
+        if not li_s or li_s in checked_li_keys or gc is None:
+            return
+        checked_li_keys.add(li_s)
+        rw = await fetch_railway_linkedin_data_async(domain, li_url, gc=gc)
+        if not isinstance(rw, dict):
+            return
+        if rw.get("mismatch") == VAL_MISMATCH:
+            if socials.get("LinkedIn", "").strip().lower().rstrip("/") == li_s:
+                socials.pop("LinkedIn", None)
+            return
+        if rw.get("company_name"):
+            company_name = rw["company_name"]
+        if rw.get("fy"):
+            fy = rw["fy"]
+        if rw.get("address"):
+            address = rw["address"]
+        if rw.get("logo"):
+            logo = rw["logo"]
+
+    # Tier 1 discovery: Website HTML + raw text + subpages (for LinkedIn handle first)
     smcp_task = asyncio.to_thread(lookup_smcp_sqlite, domain)
     html_task = asyncio.to_thread(extract_html_signals, raw_html, domain) if raw_html else None
     if html_task is not None:
@@ -2206,6 +2236,26 @@ async def run_cdp_for_domain_async(
         smcp = await smcp_task
         html_sig = {}
 
+    socials, contacts = extract_social_and_contact_from_raw(raw_data, domain=domain)
+    for k, v in (html_sig.get("socials") or {}).items():
+        if k not in socials:
+            socials[k] = v
+
+    html_excerpt = raw_html[:12000] if raw_html else ""
+    if raw_html and session is not None and (
+        "LinkedIn" not in socials or not fy or not address or not contacts["emails"] or not contacts["phones"]
+    ):
+        sub_meta, sub_txt = await fetch_about_contact_subpages_async(session, domain, raw_html)
+    else:
+        sub_meta, sub_txt = {}, ""
+    raw_html = ""
+    if sub_meta.get("linkedin") and "LinkedIn" not in socials:
+        socials["LinkedIn"] = sub_meta["linkedin"]
+
+    if socials.get("LinkedIn"):
+        await _try_railway_override(socials["LinkedIn"])
+
+    # Tier 2: Downloaded Data (local SMCP SQLite + live Tracxn SMCP API)
     if not smcp and tracxn_token and session is not None:
         smcp = await query_smcp_api_async(domain, session, tracxn_token=tracxn_token)
     if smcp.get("mismatch") == VAL_MISMATCH:
@@ -2215,33 +2265,11 @@ async def run_cdp_for_domain_async(
         fy = fy or smcp.get("fy", "")
         logo = logo or smcp.get("logo", "")
         address = address or smcp.get("address", "")
+        if smcp.get("linkedin") and "LinkedIn" not in socials:
+            socials["LinkedIn"] = smcp["linkedin"]
+            await _try_railway_override(socials["LinkedIn"])
 
-    socials, contacts = extract_social_and_contact_from_raw(raw_data, domain=domain)
-    for k, v in (html_sig.get("socials") or {}).items():
-        if k not in socials:
-            socials[k] = v
-    if smcp.get("linkedin") and "LinkedIn" not in socials:
-        socials["LinkedIn"] = smcp["linkedin"]
-
-    # Keep a compact HTML excerpt for NIM QA and release multi-hundred-KB raw_html before long waits
-    html_excerpt = raw_html[:12000] if raw_html else ""
-    if raw_html and session is not None and (not fy or not address or not contacts["emails"] or not contacts["phones"]):
-        sub_meta, sub_txt = await fetch_about_contact_subpages_async(session, domain, raw_html)
-    else:
-        sub_meta, sub_txt = {}, ""
-    raw_html = ""
-
-    if socials.get("LinkedIn") and gc is not None and (not company_name or not fy or not address or not logo):
-        rw = await fetch_railway_linkedin_data_async(domain, socials["LinkedIn"], gc=gc)
-        if rw.get("mismatch") == VAL_MISMATCH:
-            company_name = company_name or VAL_MISMATCH
-        else:
-            company_name = company_name or rw.get("company_name", "")
-            fy = fy or rw.get("fy", "")
-            address = address or rw.get("address", "")
-            logo = logo or rw.get("logo", "")
-
-    # Tier 2: Website HTML + Subpages (/about, /contact) + Text + Gemini extraction
+    # Tier 3: Website HTML + Subpages (/about, /contact) + Text + Gemini extraction
     company_name = company_name or html_sig.get("company_name", "")
     fy = fy or html_sig.get("fy", "")
     address = address or html_sig.get("address", "")
@@ -2256,8 +2284,6 @@ async def run_cdp_for_domain_async(
         fy = fy or sub_meta.get("fy", "")
         address = address or sub_meta.get("address", "")
         logo = logo or sub_meta.get("logo", "")
-        if sub_meta.get("linkedin") and "LinkedIn" not in socials:
-            socials["LinkedIn"] = sub_meta["linkedin"]
         if sub_meta.get("email"):
             contacts["emails"] = _clean_list_dedup(
                 contacts["emails"] + [e.strip() for e in sub_meta["email"].split(",") if e.strip()],
@@ -2284,41 +2310,24 @@ async def run_cdp_for_domain_async(
         if not logo and gem.get("logo") and gem["logo"].upper() != VAL_NOT_FOUND:
             logo = gem["logo"]
 
-    # Tier 3 (Higher Cost): Parallel CompanyEnrich + LinkedIn Search when both needed
-    need_ce = (not company_name or not fy or not address or not logo or "LinkedIn" not in socials) and session is not None
-    need_li_search = ("LinkedIn" not in socials) and session is not None
-    if need_ce and need_li_search:
-        ce, li_found_early = await asyncio.gather(
-            query_companyenrich_async(domain, session),
-            search_linkedin_url_async(domain, session),
-        )
-    elif need_ce:
+    # Tier 4/5: Always search for LinkedIn when missing (validate via Railway and overwrite lower tiers)
+    if "LinkedIn" not in socials and session is not None:
+        li_found = await search_linkedin_url_async(domain, session)
+        if li_found:
+            socials["LinkedIn"] = li_found
+            await _try_railway_override(li_found)
+
+    # Tier 6 (Highest Cost / Lowest Priority): CompanyEnrich only for still-missing fields
+    if session is not None and (not company_name or not fy or not address or not logo or "LinkedIn" not in socials):
         ce = await query_companyenrich_async(domain, session)
-        li_found_early = ""
-    elif need_li_search:
-        ce = {}
-        li_found_early = await search_linkedin_url_async(domain, session)
-    else:
-        ce = {}
-        li_found_early = ""
-
-    if ce:
-        company_name = company_name or ce.get("company_name", "")
-        fy = fy or ce.get("fy", "")
-        address = address or ce.get("address", "")
-        logo = logo or ce.get("logo", "")
-        if ce.get("linkedin") and "LinkedIn" not in socials:
-            socials["LinkedIn"] = ce["linkedin"]
-
-    if "LinkedIn" not in socials and li_found_early:
-        socials["LinkedIn"] = li_found_early
-        if gc is not None and (not company_name or not fy or not address or not logo):
-            rw = await fetch_railway_linkedin_data_async(domain, li_found_early, gc=gc)
-            if rw.get("mismatch") != VAL_MISMATCH:
-                company_name = company_name or rw.get("company_name", "")
-                fy = fy or rw.get("fy", "")
-                address = address or rw.get("address", "")
-                logo = logo or rw.get("logo", "")
+        if ce:
+            company_name = company_name or ce.get("company_name", "")
+            fy = fy or ce.get("fy", "")
+            address = address or ce.get("address", "")
+            logo = logo or ce.get("logo", "")
+            if ce.get("linkedin") and "LinkedIn" not in socials:
+                socials["LinkedIn"] = ce["linkedin"]
+                await _try_railway_override(socials["LinkedIn"])
 
     # Normalize phones with resolved domain + address context into compact E.164
     if contacts.get("phones"):
