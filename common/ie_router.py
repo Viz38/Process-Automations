@@ -167,6 +167,44 @@ async def _book_batch_update(sh: Any, body: Dict[str, Any]) -> Any:
     return await asyncio.to_thread(sh.ss.batch_update, body)
 
 
+async def _safe_ws_batch_update(
+    ws: Any,
+    updates: List[Dict[str, Any]],
+    value_input_option: str = "USER_ENTERED",
+) -> Any:
+    """
+    Execute worksheet values batch_update without in-place range mutation on retries.
+    gspread.Worksheet.batch_update() mutates item['range'] with absolute_range_name()
+    on every attempt, causing gspread_asyncio retries to stack 'Console'!'Console'!...
+    """
+    if not updates:
+        return None
+    raw_ws = getattr(ws, "ws", None)
+    agcm = getattr(ws, "agcm", None)
+    raw_client = getattr(raw_ws, "client", None) if raw_ws is not None else None
+    if (
+        raw_ws is not None
+        and agcm is not None
+        and hasattr(agcm, "_call")
+        and hasattr(raw_client, "values_batch_update")
+    ):
+        from gspread.utils import absolute_range_name
+
+        title = str(getattr(raw_ws, "title", "") or "")
+        safe_data = []
+        for item in updates:
+            rng = str(item.get("range") or "")
+            if title and "!" not in rng:
+                rng = absolute_range_name(title, rng)
+            safe_data.append({**item, "range": rng})
+        body = {
+            "valueInputOption": value_input_option,
+            "data": safe_data,
+        }
+        return await agcm._call(raw_client.values_batch_update, raw_ws.spreadsheet_id, body=body)
+    return await ws.batch_update([dict(u) for u in updates], value_input_option=value_input_option)
+
+
 async def _open_by_key_with_failover(agc: Any, sheet_id: str) -> Any:
     """Open spreadsheet with primary async client, failing over to backup/primary SA on PermissionError/429."""
     try:
@@ -401,7 +439,7 @@ async def increment_ie_roster_counts(
         updates.append({"range": f"L{r_num}:M{r_num}", "values": [[int(new_assigned), int(new_completed)]]})
 
     if updates:
-        await ws.batch_update(updates, value_input_option="USER_ENTERED")
+        await _safe_ws_batch_update(ws, updates, value_input_option="USER_ENTERED")
 
 
 def _count_sheet_totals_from_rows(rows: List[List[Any]]) -> Tuple[int, int]:
@@ -962,7 +1000,7 @@ async def _apply_escalations_to_managers(
                 if det["an"]:
                     m_batch.append({"range": f"AN{r_i}", "values": [[det["an"]]]})
             if m_batch:
-                await ws_main.batch_update(m_batch, value_input_option="USER_ENTERED")
+                await _safe_ws_batch_update(ws_main, m_batch, value_input_option="USER_ENTERED")
 
     return updates_by_sid, assigned_delta_by_row, completed_delta_by_row, cleared_count
 
@@ -1162,7 +1200,7 @@ async def _sync_rejected_ie_rows_to_main_sheet(
                     logging.warning(f"IE Reject Hashtag error for {dk} ({prof_id}): {tag_err}")
 
     if updates:
-        await ws_main.batch_update(updates, value_input_option="USER_ENTERED")
+        await _safe_ws_batch_update(ws_main, updates, value_input_option="USER_ENTERED")
     if history_rows_to_record:
         await _record_tag_removal_history_rows(agc, history_rows_to_record)
     return cnt
@@ -1326,7 +1364,7 @@ async def sync_ie_clear_times(
 
     for sid, upd_list in updates_by_sid.items():
         if upd_list and sid in ws_by_sid:
-            await ws_by_sid[sid].batch_update(upd_list, value_input_option="USER_ENTERED")
+            await _safe_ws_batch_update(ws_by_sid[sid], upd_list, value_input_option="USER_ENTERED")
 
     for sid, fill_reqs in fill_reqs_by_sid.items():
         sh = sh_by_sid.get(sid)
@@ -1771,7 +1809,7 @@ async def sync_completed_ie_rows_to_main_sheet(
             await http_sess.close()
 
     if updates:
-        await ws.batch_update(updates, value_input_option="USER_ENTERED")
+        await _safe_ws_batch_update(ws, updates, value_input_option="USER_ENTERED")
 
     if newly_published_records:
         try:
@@ -1949,7 +1987,7 @@ async def dispatch_pending_ie_from_main_sheet(
                 curation_candidates.append(rec)
 
             if pre_updates:
-                await ws.batch_update(pre_updates, value_input_option="USER_ENTERED")
+                await _safe_ws_batch_update(ws, pre_updates, value_input_option="USER_ENTERED")
             if pre_published_records:
                 try:
                     from common.ss_handoff import push_published_domains_to_ss
@@ -1988,7 +2026,7 @@ async def dispatch_pending_ie_from_main_sheet(
                 })
                 flushed_domains.add(dkey)
             if updates:
-                await ws.batch_update(updates, value_input_option="USER_ENTERED")
+                await _safe_ws_batch_update(ws, updates, value_input_option="USER_ENTERED")
 
         dispatch_res = await dispatch_manual_curation_batches(
             agc, curation_candidates, on_sheet_assigned=_flush_batch_to_main
@@ -2107,7 +2145,7 @@ async def cleanup_unexhausted_feed_rejections_from_ie_sheets(
             roster_updates.append({"range": f"L{rnum}:M{rnum}", "values": [[tot_rows, done_rows]]})
 
     if roster_updates:
-        await ws_roster.batch_update(roster_updates, value_input_option="USER_ENTERED")
+        await _safe_ws_batch_update(ws_roster, roster_updates, value_input_option="USER_ENTERED")
 
     return {
         "removed_domains": removed_domains,
@@ -2190,7 +2228,7 @@ async def sync_cdp_ie_rows_after_curation(
             total_updated += 1
 
         if updates:
-            await ws_ie.batch_update(updates, value_input_option="USER_ENTERED")
+            await _safe_ws_batch_update(ws_ie, updates, value_input_option="USER_ENTERED")
 
     return total_updated
 
@@ -2322,7 +2360,7 @@ async def sync_ss_completed_and_publish(
                 logging.warning(f"SS Publish Gate: error publishing {dom} (row {r_idx}): {pub_err}")
 
     if updates:
-        await ws_main.batch_update(updates, value_input_option="USER_ENTERED")
+        await _safe_ws_batch_update(ws_main, updates, value_input_option="USER_ENTERED")
     return published_count
 
 

@@ -1,6 +1,17 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-28] Fix gspread_asyncio batch_update Retry Range-Prefix Stacking Bug in IE Router
+Files changed:
+- `common/ie_router.py`
+- `Temp_Test/test_ie_safe_batch_update.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+- `gspread.Worksheet.batch_update()` mutates `item["range"]` in-place via `absolute_range_name()`, so `gspread_asyncio`'s internal retry loop stacked `'Console'!'Console'!...!'Console'!F7` and failed with HTTP 400.
+- Added `_safe_ws_batch_update()` calling `raw_client.values_batch_update(spreadsheet_id, body=...)` with pre-qualified, immutable range copies (with dict-copying fallback for mocks/tests) and switched all 10 worksheet `batch_update` sites in `common/ie_router.py` to use it.
+Related tests:
+- `python3 -m py_compile common/ie_router.py Temp_Test/test_ie_safe_batch_update.py` (PASS)
+- `python3 -m unittest Temp_Test/test_ie_safe_batch_update.py Temp_Test/test_ie_router_escalations.py -v` (PASS)
+
 ## [2026-12-28] Include "WIP - Primary" in DB Sheet Col I Eligibility
 Files changed:
 - `common/tracxn_domain_ingestor.py`
