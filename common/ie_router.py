@@ -241,13 +241,27 @@ async def fetch_ticket_ids_map(
             if ws is None:
                 ws = await sh.get_worksheet(0)
             rows = await _ws_get_all_values(ws)
-            for row in rows[1:]:
+            is_sec_sheet = bool(sec_sid and sid == sec_sid)
+            start_idx = (
+                2
+                if (
+                    is_sec_sheet
+                    and len(rows) > 1
+                    and _clean(rows[1][2] if len(rows[1]) > 2 else "").lower() == "domain"
+                )
+                else 1
+            )
+            for row in rows[start_idx:]:
                 if len(row) < 3:
                     continue
                 ticket_id = _clean(row[0])
                 domain = _clean_ticket_dom(row[2])
                 col_q = _clean(row[16]) if len(row) > 16 else ""
-                is_open = not col_q
+                if is_sec_sheet:
+                    col_i = _clean(row[8]).lower() if len(row) > 8 else ""
+                    is_open = (col_q.lower() in ("", "open")) and (col_i in ("", "open", "wip"))
+                else:
+                    is_open = col_q.lower() in ("", "open")
                 if domain and ticket_id:
                     prev_open = ticket_is_open.get(domain)
                     if domain not in ticket_map or (is_open and not prev_open) or (is_open == prev_open):

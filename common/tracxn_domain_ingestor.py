@@ -480,6 +480,11 @@ class TracxnDomainIngestor:
         """Return True iff cell text is empty or 'open' (case-insensitive)."""
         return str(val or "").strip().lower() in ("", "open")
 
+    @staticmethod
+    def _is_open_wip_or_blank_status(val: Any) -> bool:
+        """Return True iff DB Col I status is empty, 'open', or 'wip' (case-insensitive)."""
+        return str(val or "").strip().lower() in ("", "open", "wip")
+
     @classmethod
     def _is_ticket_row_eligible(
         cls,
@@ -488,14 +493,14 @@ class TracxnDomainIngestor:
         is_ts1: bool,
         is_secondary: bool,
     ) -> bool:
-        """Check Col Q blank/'open' AND TS1 Cols J/K/L or TS2 Col I are empty/'open' (case-insensitive)."""
+        """Check Col Q blank/'open' AND TS1 Cols J/K/L blank/'open' or DB Col I blank/'open'/'wip' (case-insensitive)."""
         col_q = str(er[16] if len(er) > 16 else "").strip()
         if not cls._is_open_or_blank_status(col_q):
             return False
         if is_ts1:
             return all(cls._is_open_or_blank_status(er[c] if len(er) > c else "") for c in (9, 10, 11))
         if is_secondary:
-            return cls._is_open_or_blank_status(er[8] if len(er) > 8 else "")
+            return cls._is_open_wip_or_blank_status(er[8] if len(er) > 8 else "")
         return True
 
     def _collect_ticket_maps(
@@ -545,7 +550,17 @@ class TracxnDomainIngestor:
                     delay=2,
                     on_rate_limit=refresh_fn,
                 ) or []
-                for row_idx_1, er in enumerate(extra_rows[1:], start=2):
+                start_idx = (
+                    2
+                    if (
+                        is_secondary
+                        and len(extra_rows) > 1
+                        and str(extra_rows[1][2] if len(extra_rows[1]) > 2 else "").strip().lower() == "domain"
+                    )
+                    else 1
+                )
+                should_collect_extra = is_ts1 or (is_secondary and not extra_sheet_id)
+                for row_idx_1, er in enumerate(extra_rows[start_idx:], start=start_idx + 1):
                     if not er or len(er) <= 2:
                         continue
                     dom_norm = self._clean_ticket_domain(er[2] if len(er) > 2 else "")
@@ -567,20 +582,25 @@ class TracxnDomainIngestor:
                             if sheet_url:
                                 ticket_source_url_map[dom_norm] = sheet_url
 
-                    # Collect open unassigned extra domains from TS1 (including missing-DP rows for Tracxn creation)
-                    if is_ts1 and is_open and dom_norm not in extra_open_seen:
-                        raw_profile_id = str(er[3] if len(er) > 3 else "").strip()
-                        has_valid_dp = is_valid_domain_profile_id(raw_profile_id)
-                        profile_id = raw_profile_id if has_valid_dp else ""
-                        if not profile_id:
-                            ts1_missing_dp_rows[dom_norm] = row_idx_1
+                    # Collect eligible unassigned extra domains from TS1, or from DB (SECONDARY_TICKET_SHEET_ID)
+                    # when TS1 is disabled. Never read/write DB Col D (Request ID) or Col F (Team).
+                    if should_collect_extra and is_open and dom_norm not in extra_open_seen:
+                        if is_ts1:
+                            raw_profile_id = str(er[3] if len(er) > 3 else "").strip()
+                            has_valid_dp = is_valid_domain_profile_id(raw_profile_id)
+                            profile_id = raw_profile_id if has_valid_dp else ""
+                            if not profile_id:
+                                ts1_missing_dp_rows[dom_norm] = row_idx_1
+                            platform_link = (
+                                f"https://platform.tracxn.com/e/company/companyprofile/{profile_id}/"
+                                if profile_id else (str(er[5]).strip() if len(er) > 5 else "")
+                            )
+                        else:
+                            profile_id = ""
+                            platform_link = ""
                         extra_open_seen.add(dom_norm)
                         if sheet_url:
                             ticket_source_url_map.setdefault(dom_norm, sheet_url)
-                        platform_link = (
-                            f"https://platform.tracxn.com/e/company/companyprofile/{profile_id}/"
-                            if profile_id else (str(er[5]).strip() if len(er) > 5 else "")
-                        )
                         extra_open_rows.append((ticket_id, dom_norm, profile_id, platform_link))
                 logger.info(f"[{s_name}] Mapped {len(ticket_map)} ticket IDs (after {tsid}, extra_open={len(extra_open_rows)}).")
             except Exception as e:
@@ -840,7 +860,10 @@ class TracxnDomainIngestor:
             secondary_gid=secondary_gid,
         )
         ticket_source_map: Dict[str, str] = dict(getattr(self, "_last_ticket_source_urls", {}) or {})
-        default_ts1_url = self._ticket_sheet_url(extra_sheet_id, 0)
+        default_ts1_url = (
+            self._ticket_sheet_url(extra_sheet_id, 0)
+            or self._ticket_sheet_url(secondary_ticket_sheet_id, secondary_gid)
+        )
 
         new_rows_57 = []
         domain_seen = existing_console_seen | set(daily_seen) | set(historical_seen) | cross_sheet_seen | fleet_seen
@@ -1037,7 +1060,7 @@ class TracxnDomainIngestor:
                 row_41[40] = ticket_source_map.get(dom) or default_ts1_url
                 new_rows_57.append(row_41)
                 extra_added += 1
-            logger.info(f"[{s_name}] Added {extra_added} extra domains from {extra_sheet_id}.")
+            logger.info(f"[{s_name}] Added {extra_added} extra domains from {extra_sheet_id or secondary_ticket_sheet_id}.")
 
         # 4. Post-Ingestion Audit & Criteria Verification across candidate rows (Col B / index 1 is Domain)
         if new_rows_57:

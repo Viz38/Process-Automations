@@ -1,6 +1,21 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-28] Switch Ticket Input Exclusively to DB Sheet (gid=1281303344) & Allow Col I = WIP
+Files changed:
+- `common/tracxn_domain_ingestor.py`
+- `common/ie_router.py`
+- `.env` (local, gitignored): cleared `EXTRA_DOMAINS_SHEET_ID=` (removed TS1 `1XYUucPCGEMYD1e_3u_GAGHpUUL0XUk9EznF6aHoLaMo`) and set `SECONDARY_TICKET_SHEET_ID=1N_eEkkNPaKSdNn_gQXVoILAza6uF9rm897eqT4svRMM` (`SECONDARY_TICKET_GID=1281303344`)
+- `Temp_Test/test_ticket_col_q_open.py` (local test; gitignored under `Temp_Test/`)
+- `Temp_Test/test_env_only_sheet_refs.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+1. Added `_is_open_wip_or_blank_status()` in `common/tracxn_domain_ingestor.py` so `DB` (`gid=1281303344`) rows are eligible when `Col I` (`DB-8 / Status`) is blank, `"open"`, or `"wip"` (case-insensitive) and `Col Q` (`CDB-17 / Close Tag`) is blank or `"open"`.
+2. Updated `_collect_ticket_maps()` and `ingest_domains_for_sheet()` to skip both `DB` header rows (`rows[2:]` when row 2 Col C is `"Domain"`), ingest eligible rows directly from `SECONDARY_TICKET_SHEET_ID` (`DB`) when `EXTRA_DOMAINS_SHEET_ID` is blank, never read or overwrite `DB` `Col D` (`Request ID`) or `Col F` (`Assigned to Internal Team`), and stamp the `DB` sheet URL (`gid=1281303344`) in `Col AO`.
+3. Aligned `common/ie_router.py:fetch_ticket_ids_map()` with the same 2-row header skip and `Col Q` + `Col I` (`""`/`"open"`/`"wip"`) eligibility check on `DB`.
+Related tests:
+- `python3 -m py_compile common/tracxn_domain_ingestor.py common/ie_router.py Temp_Test/test_ticket_col_q_open.py Temp_Test/test_env_only_sheet_refs.py` (PASS)
+- `python3 -m unittest Temp_Test/test_ticket_col_q_open.py Temp_Test/test_env_only_sheet_refs.py Temp_Test/test_domain_creator.py Temp_Test/test_ie_router_escalations.py -v` (33/33 PASS)
+
 ## [2026-12-24] Align Manager Col C vs Col R Routing in OR Engine IE Router
 Files changed:
 - `common/ie_router.py`
