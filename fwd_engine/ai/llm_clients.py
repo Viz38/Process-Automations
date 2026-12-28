@@ -1,4 +1,4 @@
-"""Shared LLM utility clients: NIM SSL/content-hash cache, Gemini Context Cache, and Feed Check 3-Try."""
+"""Shared LLM utility clients: NIM SSL/content-hash cache, Gemini Context Cache, and Feed Check 5-Try."""
 
 import asyncio
 import datetime
@@ -339,7 +339,7 @@ async def run_feed_check_verification_async(
     )
     fc_temp = float(os.getenv("GEMINI_FEED_CHECK_TEMP", "0") or 0.0)
     try:
-        max_attempts = max(1, min(3, int(os.getenv("FEED_CHECK_MAX_ATTEMPTS", "3") or 3)))
+        max_attempts = max(1, min(5, int(os.getenv("GEMINI_FEED_CHECK_HTTP_RETRIES", "3") or 3)))
     except Exception:
         max_attempts = 3
 

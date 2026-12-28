@@ -3637,14 +3637,14 @@ async def Extract_AI_Engine_Output(row,raw_data_beat_soup,SHEET_ID, EXTRACTING_S
         except Exception as fc_err:
             logging.warning(f"Feed Verification check skipped for {domain}: {fc_err}")
 
-    # 3-Try Feed Check Recovery: on Feed Check "No", regenerate Industry -> Feed -> Feed Check
-    # up to 2 additional times (3 total tries including initial) at temperature=0.0, appending
+    # 5-Try Feed Check Recovery: on Feed Check "No", regenerate Industry -> Feed -> Feed Check
+    # up to 4 additional times (5 total tries including initial) at temperature=0.0, appending
     # previously rejected (Industry, Feed) pairs so the models consider alternative classifications.
     # Strictly skipped if feed_check_result was already cached from a prior pass (preserves Gemini cost cap).
     try:
-        _max_fc_tries = max(1, min(3, int(os.getenv("FEED_CHECK_MAX_ATTEMPTS", "3") or 3)))
+        _max_fc_tries = max(1, min(5, int(os.getenv("FEED_CHECK_MAX_ATTEMPTS", "5") or 5)))
     except Exception:
-        _max_fc_tries = 3
+        _max_fc_tries = 5
     if (
         not feed_check_was_cached
         and feed_check_result.strip().lower().startswith("no")
