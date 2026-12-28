@@ -629,7 +629,7 @@ def compute_fwd_mis_snapshot(
                     "predicted": 0,
                     "accepted": 0,
                     "rejected": 0,
-                    "prompt_source": "SR" if fname.strip().lower() in specific_prompts_set else "SS",
+                    "prompt_source": "SS" if fname.strip().lower() in specific_prompts_set else "SR",
                 }
                 feed_stats_map[fname] = fent
             fent["predicted"] += 1
