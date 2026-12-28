@@ -1,227 +1,73 @@
-# Discovery Engine Multi-Sheet Fleet
+# Process Automations
 
-> **Orchestrated 4-Sheet Pipeline with Cloudflare Zero Trust Integration across Desktops 5321 and 5080.**
-
-## Architecture Overview
-
-Discovery Engine is partitioned into 4 dedicated, isolated pipelines corresponding to the 4 production Google Sheets. Each sheet instance runs on its own local port, possesses isolated logging and runtime state, and is controlled via a dedicated Google Apps Script menu or time-driven triggers.
-
-```mermaid
-graph TD
-    subgraph Sheets["Google Spreadsheets"]
-        S1["Sheet 1: CF-1"]
-        S2["Sheet 2: CF-2"]
-        S3["Sheet 3: CF-3"]
-        S4["Sheet 4: Filter-V2"]
-    end
-
-    subgraph Tunnel["Cloudflare Zero Trust (Desktops 5321 & 5080)"]
-        CF1["*-sheet1.rajath.world"]
-        CF2["*-sheet2.rajath.world"]
-        CF3["*-sheet3.rajath.world"]
-        CF4["*-sheet4.rajath.world"]
-    end
-
-    subgraph Engines["Discovery Engine Instances"]
-        E1["Sheet1 Engine (:8769)"]
-        E2["Sheet2 Engine (:8770)"]
-        E3["Sheet3 Engine (:8771)"]
-        E4["Sheet4 Engine (:8772)"]
-    end
-
-    S1 --> |Apps Script| CF1 --> E1
-    S2 --> |Apps Script| CF2 --> E2
-    S3 --> |Apps Script| CF3 --> E3
-    S4 --> |Apps Script| CF4 --> E4
-```
+> **Multi-branch automation platform housing independent production engines tailored to distinct operational workflows.**
 
 ---
 
-## Fleet Specification
+## Branch & Engine Overview
 
-The fleet consists of strictly 3 worker machines:
-- **Desktop-5321**: `5321-*.rajath.world` (Production Worker)
-- **Desktop-5080**: `5080-*.rajath.world` (Production Worker)
-- **Device-Vishnu**: `vishnu-*.rajath.world` (Testing / Development Worker)
+This repository organizes separate automation systems into dedicated branches so each operational workflow evolves independently without cross-engine coupling:
 
-| Sheet / Pipeline | Folder | Port | Google Spreadsheet Link & ID | Cloudflare Hostnames (5321, 5080, Vishnu) |
-| :--- | :--- | :--- | :--- | :--- |
-| **CF-1** | `Sheet1/` | `8769` | [CF-1 Python Automation](https://docs.google.com/spreadsheets/d/1Sil5fw0l0rc0aMoydtnn7ZHdDbY5hwl7D9rda7bETkc/)<br>`1Sil5fw0l0rc0aMoydtnn7ZHdDbY5hwl7D9rda7bETkc` | `https://5321-sheet1.rajath.world`<br>`https://5080-sheet1.rajath.world`<br>`https://vishnu-sheet1.rajath.world` |
-| **CF-2** | `Sheet2/` | `8770` | [CF-2 Python Automation](https://docs.google.com/spreadsheets/d/1xphjNDv0hHEr8ZXv4PEVDmnEeVrsw_XAUMGaDf8ySUY/)<br>`1xphjNDv0hHEr8ZXv4PEVDmnEeVrsw_XAUMGaDf8ySUY` | `https://5321-sheet2.rajath.world`<br>`https://5080-sheet2.rajath.world`<br>`https://vishnu-sheet2.rajath.world` |
-| **CF-3** | `Sheet3/` | `8771` | [CF-3 Python Automation](https://docs.google.com/spreadsheets/d/10pacDW-6EqAdWslv9DTJBrRZDsybMczwMSpmKJebWFc/)<br>`10pacDW-6EqAdWslv9DTJBrRZDsybMczwMSpmKJebWFc` | `https://5321-sheet3.rajath.world`<br>`https://5080-sheet3.rajath.world`<br>`https://vishnu-sheet3.rajath.world` |
-| **Filter-V2** | `Sheet4/` | `8772` | [Nandan Filter-V2 Python Automation](https://docs.google.com/spreadsheets/d/14kC-RUMrpJB1Ur4CGpXMh1Te-yv7qBjsINJgM7NqySY/)<br>`14kC-RUMrpJB1Ur4CGpXMh1Te-yv7qBjsINJgM7NqySY` | `https://5321-sheet4.rajath.world`<br>`https://5080-sheet4.rajath.world`<br>`https://vishnu-sheet4.rajath.world` |
+| Engine | Branch | Role & Operational Scope |
+| :--- | :--- | :--- |
+| **FWD Engine** | `FWD-Engine` | High-throughput, multi-worker discovery, content extraction, AI-assisted classification & enrichment, and automated operational reporting across distributed nodes. |
+| **OR Engine** | `OR-Engine` | Continuous standalone processing, enrichment, verification, and workload routing engine operating on its own dedicated schedule and state store. |
+| **Projects Engine** | *TBD* | Planned workflow automation engine for dedicated project-oriented operational pipelines. |
 
 ---
 
-## Desktop Installation & Setup Guide
+## How the Engines Work
 
-Follow this guide to install and run the Discovery Engine fleet on any worker machine (Ubuntu / Debian, Fedora / RHEL, Arch Linux, or macOS).
+### 1. FWD Engine (`FWD-Engine` Branch)
 
-### 1. Prerequisites
-- **Operating System**: Linux (Ubuntu 20.04+, Debian 11+, RHEL/Fedora/Rocky/Alma, Arch) or macOS (Apple Silicon / Intel).
-- **Python**: Version 3.10+ installed (`python3 --version`).
-- **Permissions**: `sudo` access (required for system packages, cloudflared tunnel service, and systemd/launchd registration).
+The **FWD Engine** is built as a single unified, layered Python package (`fwd_engine/`) designed to run reliably on resource-constrained always-on hosts:
 
-### 2. Clone the Repository
-Open a terminal and clone the repository:
-```bash
-git clone https://github.com/Viz38/publishing-disc.git Discovery-Engine
-cd Discovery-Engine
-```
+- **Supervisor / Worker Isolation (`fwd_engine/api/`, `fwd_engine/cli.py`)**:
+  - Lightweight FastAPI supervisors manage lifecycle scheduling, health checks, crash recovery, and authenticated control/diagnostics APIs while keeping memory footprint minimal.
+  - Heavy processing runs in isolated single-instance worker processes guarded by OS-level file locks (`fcntl.flock`), ensuring clean restarts and preventing duplicate execution.
+- **Staged Event-Driven Pipeline (`fwd_engine/pipeline/`)**:
+  - Work flows continuously through asynchronous decoupled stages with bounded backpressure queues:
+    1. **Acquisition & Multi-Tier Extraction (`fwd_engine/scraping/`)**: Combines fast pre-filtering, lightweight HTTP extraction, and bounded headless browser fallbacks with automatic pool recycling and memory guards.
+    2. **AI Classification & Multi-Stage Verification (`fwd_engine/ai/`)**: Executes structured description generation, hierarchical taxonomy classification, and verification passes using sharded key rotation and multi-tier idle recovery passes for transient failures.
+    3. **Enrichment, Routing & Publishing (`fwd_engine/enrichment/`)**: Consolidates local indexed lookups, multi-tier attribute extraction, quality verification, and capacity-aware workload routing.
+    4. **Reporting & Daily Lifecycle (`fwd_engine/reporting/`)**: Maintains atomic local state in SQLite WAL storage, synchronizes batched updates with circuit-breaker protection, captures structured daily operational snapshots, and rolls over cleanly at midnight boundaries.
+- **Distributed Multi-Node Coordination (`fwd_engine/ingestion/`)**:
+  - Coordinates sequential work reservation and cross-node deduplication across peer hosts using fail-closed turn locks and background preparation relays, with automatic self-healing when any node restarts or falls behind.
+- **Configuration & Operational Separation**:
+  - All runtime credentials, model selections, endpoints, and operational definitions are externalized from application code into environment configuration and daily-synced local runtime caches so workflow adjustments require zero code changes.
 
-### 3. Environment Configuration (`.env`)
-Create or paste your `.env` file into the root of `Discovery-Engine/`:
-```bash
-# Tracxn & AI Keys
-TRACXN_API_TOKEN="your-tracxn-token"
-GEMINI_TOKEN="your-gemini-token"
-NIM_API_KEYS="nvapi-key1,nvapi-key2,nvapi-key3..."
+### 2. OR Engine (`OR-Engine` Branch)
 
-# Cloudflare Tunnel Authentication Tokens
-TUNNEL_TOKEN_5321="eyJhIjoi..."
-TUNNEL_TOKEN_5080="eyJhIjoi..."
-TUNNEL_TOKEN_VISHNU="eyJhIjoi..."
+The **OR Engine** operates on the dedicated `OR-Engine` branch with its own autonomous loop tailored to continuous processing queues:
 
-# Google Sheets Service Account Credentials (raw JSON string or path)
-GOOGLE_SERVICE_ACCOUNT_JSON='{"type": "service_account", "project_id": "...", ...}'
-GOOGLE_BACKUP_SERVICE_ACCOUNT_JSON='{"type": "service_account", "project_id": "...", ...}'
-```
+- Runs independently from the FWD Engine fleet while maintaining strict deduplication boundaries so items are never double-processed across engines.
+- Shares core reliability patterns — staged asynchronous execution, rate-limit-aware key rotation, capacity-capped queue routing, and live status/metrics reporting — tuned for its dedicated operational workflow.
 
-> [!NOTE]
-> `control.sh` automatically identifies the machine identity (`Desktop-5321`, `Desktop-5080`, or `Device-Vishnu`) based on hostname and current user, selecting the matching `TUNNEL_TOKEN`.
+### 3. Projects Engine (*Branch TBD*)
 
-### 4. Run `control.sh` & Workspace Initialization
-Make the central fleet control script executable and start it:
-```bash
-chmod +x control.sh
-./control.sh
-```
-
-#### What `control.sh` does automatically:
-1. **System Dependency Check**: Inspects your OS and installs missing tools:
-   - **Debian / Ubuntu**: Installs `git`, `screen`, `lsof`, `curl`, `ca-certificates`, `build-essential`, `python3-dev`, `python3-venv`.
-   - **Fedora / RHEL / CentOS**: Installs `git`, `screen`, `lsof`, `curl`, `ca-certificates`, `gcc`, `gcc-c++`, `make`, `python3-devel`.
-   - **Arch Linux**: Installs `git`, `screen`, `lsof`, `curl`, `ca-certificates`, `base-devel`, `python`, `python-pip`.
-   - **macOS**: Checks `git` (`xcode-select` / `brew`), `cloudflared`, `screen`, `lsof`, `curl`.
-2. **Architecture-Aware Cloudflared**: Automatically downloads and installs the matching `cloudflared` daemon (`x86_64` or `arm64`).
-
-#### Initialize Workspace (Option 1):
-From the interactive menu, choose **`1) Init Workspace`**:
-- Installs `uv` (ultra-fast package installer) if missing.
-- Generates a unified virtual environment (`.venv`).
-- Installs all runtime packages via `uv sync` (FastAPI, Uvicorn, Gspread, BeautifulSoup4, Scrapling, Camoufox, Playwright, etc.).
-- Pre-downloads Camoufox stealth browser binaries (`camoufox fetch`).
-- Validates `.env` and provisions `creds.json` for each sheet pipeline.
-
-### 5. Launch the Engines
-Select your desired execution mode from the `control.sh` menu:
-
-- **Option 2: Start Engines (Screen Mode)**:
-  - Launches each sheet engine inside dedicated, detached `screen` sessions.
-  - Ideal for testing, ad-hoc runs, and development.
-- **Option 3: Start Engines (Production Service Mode)**:
-  - **Linux**: Creates, enables, and starts native systemd services (`discovery-cf1`, `discovery-cf2`, `discovery-cf3`, `discovery-filterv2`, and `cloudflared.service`).
-  - **macOS**: Creates and loads persistent LaunchAgents and LaunchDaemon.
-  - Automatically restarts failed processes and persists across machine reboots.
+Reserved for upcoming project-scoped process automation pipelines following the same layered architecture, runtime isolation, and configuration-driven design principles.
 
 ---
 
-## Fleet Management & CLI Operations
-
-The `control.sh` interactive menu provides comprehensive fleet management:
+## High-Level Module Architecture (`FWD-Engine` Branch)
 
 ```text
-1) Init Workspace (Venv + Dependencies via uv + Credentials)
-2) Start Engines (Temp Persistent Background via Screen)
-3) Start Engines (Production Service Mode - Ubuntu Systemd / macOS LaunchAgents)
-4) Stop & Clean All
-5) View Live Logs
-6) Check for Updates
-7) Clear Logs
-8) Configure Credentials
-9) Exit
-10) Deep Clean Workspace (Venvs + Tunnel + Logs)
+fwd_engine/
+├── cli.py          # Unified CLI entrypoint (supervisor, worker, background prep, migration)
+├── core/           # Paths, settings, strict env config, SQLite WAL state, key rotation & hygiene
+├── api/            # Authenticated FastAPI supervisor, diagnostics, analysis & coordination endpoints
+├── scraping/       # Multi-tier content extraction, cleaning & classification
+├── ai/             # LLM client wrappers, daily config/prompt caching, recovery scheduler & usage trackers
+├── ingestion/      # Quota allocation, validation, cross-node deduplication & distributed relay orchestration
+├── enrichment/     # Attribute extraction, quality verification, workload routing & downstream handoffs
+├── reporting/      # Batched synchronization, circuit breakers, midnight lifecycle & telemetry snapshots
+└── pipeline/       # Main staged asynchronous pipeline orchestrator
 ```
 
-- **Update Fleet (Option 6)**: Automatically checks all git branches for incoming commits, resets local tracked code cleanly, updates branches, and prompts for restart.
-- **Stop All (Option 4)**: Stops all systemd/launchd services, terminates screen sessions, stops Cloudflare tunnels, and frees ports 8769–8772.
-- **Live Logs (Option 5)**: Streams live logs from all 4 sheet engines simultaneously.
-
 ---
 
-## Concurrency Limit & Automatic Rerouting Policy
+## Core Engineering Guarantees
 
-1. **Production Concurrency Cap (Max 2 Sheets per Device)**:
-   - At any given time, a production desktop (`Desktop-5321` or `Desktop-5080`) can only run a maximum of **2 sheets concurrently**.
-   - If a device is already running 2 sheets, any new run triggered for that device is **automatically rerouted** to the other idle production device.
-   - When a reroute occurs during manual UI runs, a toast notification alerts the user.
-
-2. **Headless Daily Trigger Resilience**:
-   - `triggerDailyDiscoveryRun()` runs with `silent = true` without displaying spreadsheet UI toasts or popups.
-   - Time-driven triggers never crash or hang due to UI alert dialogs.
-
-3. **Dedicated Testing Device (Device-Vishnu)**:
-   - `Device-Vishnu` is reserved for development and testing.
-   - The auto-routing and auto-select algorithms **never dispatch** runs to `Device-Vishnu`.
-   - Pipelines only run on `Device-Vishnu` when the user **explicitly selects** `Vishnu-*-Pipeline` in the UI wizard.
-
----
-
-## Execution Modes & Smart Auto-Resume
-
-The pipeline supports 5 execution modes:
-1. **Full Run Mode (`full`)**: End-to-end processing with **smart auto-resume**:
-   - If a row already contains a Tech Crawler job ID (Col X), it reuses the job and polls status instead of re-submitting.
-   - If a row already has a NIM summary (Col AO / `row[41]`), it reuses the summary directly and proceeds straight to Gemini predictions and Tracxn Write APIs.
-2. **Phase 1 Only (`phase1`)**: Tech Crawler Only (generates/polls Tech Crawler jobs, falls back to WaterfallScraper on failure / 3-hour timeout, writes Cols 24–32, and exits).
-3. **Phase 2 Only (`phase2`)**: NIM Summary Only (generates summary from scraped markdown, writes Col AO, and skips predictions and write APIs).
-4. **Phase 3 Only (`phase3`)**: Gemini Predictions Only (reads Col AO summary, generates IF / validation / feed predictions, and skips write APIs).
-5. **Phase 4 Only (`phase4`)**: Tracxn Write API Only (skips extraction and predictions, executes Write APIs, and stamps Col U).
-
----
-
-## Cloudflare Zero Trust Setup Guide
-
-For each desktop (`5321`, `5080`, `Device-Vishnu`), configure **4 Public Hostnames** under the desktop's tunnel:
-
-### Ingress Rules per Machine
-| Sheet | Public Hostname (5321) | Public Hostname (5080) | Public Hostname (Vishnu) | Local Service URL |
-| :--- | :--- | :--- | :--- | :--- |
-| **Sheet1** | `5321-sheet1.rajath.world` | `5080-sheet1.rajath.world` | `vishnu-sheet1.rajath.world` | `http://localhost:8769` |
-| **Sheet2** | `5321-sheet2.rajath.world` | `5080-sheet2.rajath.world` | `vishnu-sheet2.rajath.world` | `http://localhost:8770` |
-| **Sheet3** | `5321-sheet3.rajath.world` | `5080-sheet3.rajath.world` | `vishnu-sheet3.rajath.world` | `http://localhost:8771` |
-| **Sheet4** | `5321-sheet4.rajath.world` | `5080-sheet4.rajath.world` | `vishnu-sheet4.rajath.world` | `http://localhost:8772` |
-
----
-
-## Google Apps Script Deployment
-
-For each of the 4 spreadsheets:
-1. Open the spreadsheet in Google Sheets.
-2. Go to **Extensions** > **Apps Script**.
-3. Paste the contents of `apps_script.gs` from that sheet's folder:
-   - For Sheet 1 (CF-1): use `Sheet1/apps_script.gs`
-   - For Sheet 2 (CF-2): use `Sheet2/apps_script.gs`
-   - For Sheet 3 (CF-3): use `Sheet3/apps_script.gs`
-   - For Sheet 4 (Filter-V2): use `Sheet4/apps_script.gs`
-4. Save the project and reload the Google Sheet. The custom menu **`🚀 Tracxn Menu`** will appear with:
-   - **▶️ Run Pipeline**: Wizard supporting worker selection (Auto, 5321, 5080, Vishnu), start row selection, and execution phase mode selection.
-   - **📊 Check Health**: Live health modal probing response times across workers.
-   - **🚦 Check Status**: Re-attaches to existing running jobs.
-   - **🧹 Clean Sheet & ⚠️ Force Reset**: State management and sheet cleanup tools.
-
-### Automated Daily Scheduling:
-In Apps Script, navigate to **Triggers** (clock icon) > **Add Trigger**:
-- Function to run: `triggerDailyDiscoveryRun`
-- Event source: **Time-driven**
-- Type: **Day timer** (e.g. 1am to 2am)
-This automatically runs Row 3+ with device auto-routing, smart resume, and zero UI crash risks.
-
----
-
-## Verification & Testing
-
-Run all unit and integration test suites:
-```bash
-python3 -m unittest discover -s Temp_Test
-```
+- **Fail-Closed Coordination**: Unreachable peers, missing configuration, or incomplete prerequisite stages halt safely and retry autonomously rather than risking duplication or data loss.
+- **Crash-Resilient State**: Persisted SQLite WAL storage and idempotent disk markers allow mid-run restarts to resume cleanly without losing completed work.
+- **Authenticated Observability**: Every operational, diagnostic, and analytics endpoint enforces token authentication and redacts all sensitive credentials.
