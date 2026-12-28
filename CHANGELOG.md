@@ -1,6 +1,19 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-28] Enforce CDP Source-of-Truth Priority (LinkedIn > Downloaded > Website > DDGS > Serper > 3rd Party)
+Files changed:
+- `common/cpt_extractor.py`
+- `Temp_Test/test_cdp_source_priority.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+1. Updated `extract_company_data_points()` to discover LinkedIn from website scrape/raw data first (buffering non-LI website fields), validate & enrich via Railway (`linkedin` top source of truth), and only fill missing fields in strict order: `linkedin` (Railway) > `downloaded_data` (`smcp_lookup.sqlite3`, `logo_picks.json`) > `website` (`raw_html`, subpages) > `ddgs` (`ddgs_candidates.json`) > `serper` (`serper_candidates.json`, live Serper) > `third_party_enrichment` (`ce_cache.json`, live SMCP/CompanyEnrich).
+2. Swapped candidate LinkedIn map lookup order from Serper-first to DDGS-first with ordered fallback (`_load_candidate_linkedin_caches`, `_get_candidate_linkedin_source`, `_get_candidate_linkedin_list`) so per-domain source attribution accurately distinguishes `ddgs` vs `serper`, and fixed the `dict`/`str` ternary precedence bug (`AttributeError: 'str' object has no attribute 'get'`) when loading candidate maps.
+3. Skipped live 3rd-party enrichment and live Serper when LinkedIn/higher-priority sources already supply the core fields, and marked Railway-enriched fields as `"linkedin"` even when identical to lower-priority sources.
+Related tests:
+- `python3 -m py_compile common/cpt_extractor.py Temp_Test/test_cdp_source_priority.py` (PASS)
+- `python3 -m unittest Temp_Test/test_cdp_source_priority.py Temp_Test/test_social_media_blog_classification.py -v` (7/7 PASS)
+- Targeted `Temp_Test.test_or_publish_and_ie_sync.TestLinkedInDomainValidationAndRailway` (7/7 PASS; pre-existing `test_live_railway_submits_polls_reopens_429_and_enforces_domain_match_forever` stale against batched `CptRailwayBatchCoordinator` skipped/noted)
+
 ## [2026-12-28] Fix gspread_asyncio batch_update Retry Range-Prefix Stacking Bug in IE Router
 Files changed:
 - `common/ie_router.py`

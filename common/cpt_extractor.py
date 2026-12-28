@@ -99,6 +99,8 @@ _JSON_CACHE: Dict[str, Any] = {}
 _LOGO_PICKS_BY_DOMAIN: Optional[Dict[str, str]] = None
 _RW_CACHE_BY_LINKEDIN: Optional[Dict[str, Dict[str, Any]]] = None
 _CANDIDATE_LI_BY_DOMAIN: Optional[Dict[str, str]] = None
+_CANDIDATE_LI_SOURCES_BY_DOMAIN: Optional[Dict[str, str]] = None
+_CANDIDATE_LI_ORDERED_BY_DOMAIN: Optional[Dict[str, List[Tuple[str, str]]]] = None
 _TC_JSON_CACHE: Optional[Dict[str, Any]] = None
 _RAILWAY_SUBMITTED: Dict[str, int] = {}
 _RAILWAY_SNAPSHOT: Dict[str, Any] = {"ts": 0.0, "rows": []}
@@ -340,29 +342,84 @@ def _extract_rw_fields(domain: str, rec: Dict[str, Any]) -> Tuple[Optional[bool]
     }
 
 
-def _get_candidate_linkedin_map() -> Dict[str, str]:
-    global _CANDIDATE_LI_BY_DOMAIN
-    if _CANDIDATE_LI_BY_DOMAIN is not None:
-        return _CANDIDATE_LI_BY_DOMAIN
+def _load_candidate_linkedin_caches() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, List[Tuple[str, str]]]]:
+    """Load candidate LinkedIn URLs in priority order: DDGS first, then Serper."""
+    global _CANDIDATE_LI_BY_DOMAIN, _CANDIDATE_LI_SOURCES_BY_DOMAIN, _CANDIDATE_LI_ORDERED_BY_DOMAIN
+    if (
+        _CANDIDATE_LI_BY_DOMAIN is not None
+        and _CANDIDATE_LI_SOURCES_BY_DOMAIN is not None
+        and _CANDIDATE_LI_ORDERED_BY_DOMAIN is not None
+    ):
+        return _CANDIDATE_LI_BY_DOMAIN, _CANDIDATE_LI_SOURCES_BY_DOMAIN, _CANDIDATE_LI_ORDERED_BY_DOMAIN
 
     idx: Dict[str, str] = {}
-    for path_cand in (Path(SERPER_CANDIDATES_PATH), Path(DDGS_CANDIDATES_PATH)):
+    srcs: Dict[str, str] = {}
+    ordered: Dict[str, List[Tuple[str, str]]] = {}
+    for src_label, path_cand in (("ddgs", Path(DDGS_CANDIDATES_PATH)), ("serper", Path(SERPER_CANDIDATES_PATH))):
         raw = _load_json_cache(path_cand)
+        items: List[Tuple[str, str]] = []
         if isinstance(raw, list):
             for entry in raw:
                 if isinstance(entry, (list, tuple)) and len(entry) >= 3:
-                    dom = _norm_domain(entry[1])
-                    li = str(entry[2] or "").strip()
-                    if dom and li and "linkedin.com" in li.lower() and dom not in idx:
-                        idx[dom] = li
+                    items.append((_norm_domain(entry[1]), str(entry[2] or "").strip()))
         elif isinstance(raw, dict):
             for k, v in raw.items():
-                dom = _norm_domain(k)
-                li = str(v.get("linkedin") or v.get("url") or v if isinstance(v, (dict, str)) else "").strip()
-                if dom and li and "linkedin.com" in li.lower() and dom not in idx:
-                    idx[dom] = li
+                li = str(
+                    (v.get("linkedin") or v.get("url") or "")
+                    if isinstance(v, dict)
+                    else (v if isinstance(v, str) else "")
+                ).strip()
+                items.append((_norm_domain(k), li))
+        for dom, li in items:
+            if not dom or not li or "linkedin.com" not in li.lower():
+                continue
+            cand_list = ordered.setdefault(dom, [])
+            if not any(_norm_linkedin_key(existing_li) == _norm_linkedin_key(li) for existing_li, _ in cand_list):
+                cand_list.append((li, src_label))
+            if dom not in idx:
+                idx[dom] = li
+                srcs[dom] = src_label
+
     _CANDIDATE_LI_BY_DOMAIN = idx
+    _CANDIDATE_LI_SOURCES_BY_DOMAIN = srcs
+    _CANDIDATE_LI_ORDERED_BY_DOMAIN = ordered
+    return idx, srcs, ordered
+
+
+def _get_candidate_linkedin_map() -> Dict[str, str]:
+    """Return `{domain: linkedin_url}` preferring DDGS over Serper."""
+    if _CANDIDATE_LI_BY_DOMAIN is not None:
+        return _CANDIDATE_LI_BY_DOMAIN
+    idx, _, _ = _load_candidate_linkedin_caches()
     return idx
+
+
+def _get_candidate_linkedin_source(domain: str) -> str:
+    """Return discovery source ('ddgs' or 'serper') for a cached candidate LinkedIn URL."""
+    dom = _norm_domain(domain)
+    if not dom:
+        return ""
+    if _CANDIDATE_LI_SOURCES_BY_DOMAIN is not None:
+        return _CANDIDATE_LI_SOURCES_BY_DOMAIN.get(dom, "")
+    if _CANDIDATE_LI_BY_DOMAIN is not None:
+        return "ddgs" if dom in _CANDIDATE_LI_BY_DOMAIN else ""
+    _, srcs, _ = _load_candidate_linkedin_caches()
+    return srcs.get(dom, "")
+
+
+def _get_candidate_linkedin_list(domain: str) -> List[Tuple[str, str]]:
+    """Return ordered `[(linkedin_url, source_label)]` preferring DDGS over Serper."""
+    dom = _norm_domain(domain)
+    if not dom:
+        return []
+    if _CANDIDATE_LI_BY_DOMAIN is not None and _CANDIDATE_LI_ORDERED_BY_DOMAIN is None:
+        li = _CANDIDATE_LI_BY_DOMAIN.get(dom, "")
+        if li:
+            src = (_CANDIDATE_LI_SOURCES_BY_DOMAIN or {}).get(dom, "ddgs")
+            return [(li, src)]
+        return []
+    _, _, ordered = _load_candidate_linkedin_caches()
+    return list(ordered.get(dom, ()))
 
 
 def _format_hq_country(hq: str, country_code: str) -> str:
@@ -2181,8 +2238,13 @@ async def extract_company_data_points(
     tr_client: Any = None,
 ) -> Dict[str, str]:
     """
-    Extract all 8 Company Data Points (Cols AB..AI) via local DB/cache lookups,
-    untouched raw HTML contact/meta extraction, optional live APIs, and NIM fallback.
+    Extract all 8 Company Data Points (Cols AB..AI) following strict source-of-truth priority:
+      1. LinkedIn via Railway (`linkedin`) — discover LI from website/raw data first, fetch details via Railway
+      2. Downloaded Data (`downloaded_data`) — `smcp_lookup.sqlite3`, `logo_picks.json`
+      3. Website scrape data (`website`) — `raw_html`, `cleaned_text`, About/Contact subpages, NIM QA
+      4. DDGS (`ddgs`) — `ddgs_candidates.json`
+      5. Serper (`serper`) — `serper_candidates.json`, live `_lookup_serper_linkedin()`
+      6. 3rd Party Enrichment (`third_party_enrichment`) — `ce_cache.json`, live SMCP API & CompanyEnrich
     """
     result = {
         "company_name": "",
@@ -2203,6 +2265,7 @@ async def extract_company_data_points(
     mismatched_li_keys: set = set()
     ext_contrib_by_li: Dict[str, List[str]] = {}
     trusted_html_fields: Dict[str, str] = {}
+    website_fields: Dict[str, str] = {}
     field_sources: Dict[str, str] = {}
 
     def _is_known_mismatched_li(li_url: str) -> bool:
@@ -2236,6 +2299,21 @@ async def extract_company_data_points(
         if lk and added_keys:
             ext_contrib_by_li.setdefault(lk, []).extend(added_keys)
 
+    def _buffer_website_meta(meta: Optional[Dict[str, Any]]) -> None:
+        for k, v in (meta or {}).items():
+            if not v or k not in result:
+                continue
+            val = str(v).strip()
+            if not val or val.lower() in ("null", "none", "n/a", "na", "-"):
+                continue
+            if k != "linkedin" and not trusted_html_fields.get(k):
+                trusted_html_fields[k] = val
+            if not website_fields.get(k):
+                website_fields[k] = val
+            if k == "linkedin" and not result["linkedin"] and not _is_known_mismatched_li(val):
+                result["linkedin"] = val
+                field_sources["linkedin"] = "website"
+
     async def _run_linkedin_validation_pass() -> None:
         cur_li = str(result.get("linkedin") or "").strip()
         cur_key = _norm_linkedin_key(cur_li)
@@ -2250,51 +2328,16 @@ async def extract_company_data_points(
             for k in ext_contrib_by_li.pop(cur_key, ()):
                 result[k] = ""
                 field_sources.pop(k, None)
-            _merge_cdp(result, trusted_html_fields)
-            for k, v in trusted_html_fields.items():
-                if v and not field_sources.get(k) and result.get(k):
-                    field_sources[k] = "website"
         elif st == "MATCH":
             verified_li_fields["linkedin"] = cur_li
-            before_vals = {k: result.get(k, "") for k in result}
+            field_sources.setdefault("linkedin", "linkedin")
+            before_ver = dict(verified_li_fields)
             _apply_verified_li_fields(result, verified_li_fields, rw_fields)
-            for k in result:
-                if result.get(k) and result.get(k) != before_vals.get(k):
+            for k, v in verified_li_fields.items():
+                if k != "linkedin" and v and (before_ver.get(k) != v or field_sources.get(k) != "linkedin"):
                     field_sources[k] = "linkedin"
 
-    # 1. Local SQLite (`smcp_lookup.sqlite3`)
-    _merge_external(_lookup_smcp_sqlite(dom), source_label="downloaded_data")
-
-    # 2. `logo_picks.json` (domain-indexed)
-    if not result["logo"]:
-        lp = _get_logo_picks().get(dom, "")
-        if lp:
-            result["logo"] = lp
-            field_sources["logo"] = "downloaded_data"
-
-    # 3. `ce_cache.json`
-    ce_cache = _get_ce_cache()
-    ce_hit = ce_cache.get(dom) or ce_cache.get(f"www.{dom}")
-    if isinstance(ce_hit, dict):
-        _merge_external({
-            "company_name": ce_hit.get("name") or ce_hit.get("company_name") or "",
-            "fy": _clean_fy(ce_hit.get("founded_year") or ce_hit.get("fy") or ""),
-            "logo": ce_hit.get("logo_url") or ce_hit.get("logo") or "",
-            "address": ce_hit.get("address") or ce_hit.get("headquarters") or "",
-            "linkedin": ce_hit.get("linkedin_url") or ce_hit.get("linkedin") or "",
-            "social_media": ce_hit.get("social_media") or "",
-            "email": ce_hit.get("email") or "",
-            "phone": ce_hit.get("phone") or "",
-        }, source_label="third_party_enrichment")
-
-    # 4. Candidate LinkedIn maps (`serper_candidates.json`, `ddgs_candidates.json`)
-    if not result["linkedin"]:
-        cand_li = _get_candidate_linkedin_map().get(dom, "")
-        if cand_li and not _is_known_mismatched_li(cand_li):
-            result["linkedin"] = cand_li
-            field_sources["linkedin"] = "serper" if Path(SERPER_CANDIDATES_PATH).exists() else "ddgs"
-
-    # 5. Hydrate from untouched `raw_html` (capped at MAX_CDP_HTML_CHARS to bound RAM) + run HTML parser off the event loop
+    # Phase 1: Scrape / raw website data first to discover LinkedIn URL (buffer other website fields for Priority 3)
     effective_html = str(raw_html or "")[:MAX_CDP_HTML_CHARS]
     effective_text = str(cleaned_text or "")
     if not effective_html:
@@ -2309,41 +2352,18 @@ async def extract_company_data_points(
         cleaned_text=effective_text,
         domain=dom,
     )
-    for k, v in (html_meta or {}).items():
-        if v and k in result and k != "linkedin" and not trusted_html_fields.get(k):
-            trusted_html_fields[k] = str(v).strip()
-    _before_html = {k: result.get(k, "") for k in result}
-    _merge_cdp(result, html_meta)
-    for k in result:
-        if not _before_html.get(k) and result.get(k):
-            field_sources[k] = "website"
+    _buffer_website_meta(html_meta)
 
-    # 5b. Internal About/Contact/Company subpages when core fields remain empty
-    if session is not None and effective_html and any(not result[k] for k in ("fy", "address", "linkedin")):
+    # Phase 1b: Internal About/Contact/Company subpages if LinkedIn / core website fields still missing
+    if session is not None and effective_html and any(
+        not (result["linkedin"] if k == "linkedin" else website_fields.get(k))
+        for k in ("fy", "address", "linkedin")
+    ):
         sub_metas, sub_text = await _fetch_about_contact_subpages(session, dom, effective_html)
         for sm in sub_metas:
-            for k, v in (sm or {}).items():
-                if v and k in result and k != "linkedin" and not trusted_html_fields.get(k):
-                    trusted_html_fields[k] = str(v).strip()
-            _b_sub = {k: result.get(k, "") for k in result}
-            _merge_cdp(result, sm)
-            for k in result:
-                if not _b_sub.get(k) and result.get(k):
-                    field_sources[k] = "website"
+            _buffer_website_meta(sm)
         if sub_text:
             effective_text = f"{effective_text}\n\n{sub_text}".strip() if effective_text else sub_text
-
-    # 6. Live `/api/4.0/socialmediainternal` & CompanyEnrich in parallel when core fields remain incomplete
-    if session is not None and any(not result[k] for k in ("company_name", "fy", "address", "linkedin", "logo")):
-        smcp_live, ce_live = await asyncio.gather(
-            _lookup_tracxn_smcp_api(session, dom, tr_client=tr_client),
-            _lookup_companyenrich(session, dom),
-            return_exceptions=True,
-        )
-        if isinstance(smcp_live, dict):
-            _merge_external(smcp_live, source_label="third_party_enrichment")
-        if isinstance(ce_live, dict):
-            _merge_external(ce_live, source_label="third_party_enrichment")
 
     # Prepare compact LLM context first & release 250KB HTML before Railway/Serper async waits
     html_excerpt_for_llm = effective_html[:3500]
@@ -2357,10 +2377,44 @@ async def extract_company_data_points(
         llm_input = await asyncio.to_thread(_strip_html_txt, effective_html)
     effective_html = ""
 
-    # 7. Validate LinkedIn via `rw_cache.json` / `smcp_lookup.sqlite3` / batched Railway Sheet
-    await _run_linkedin_validation_pass()
+    # Phase 2: Validate website-discovered LinkedIn via Railway (Priority 1: source of truth)
+    smcp_data = _lookup_smcp_sqlite(dom)
+    if result["linkedin"]:
+        await _run_linkedin_validation_pass()
 
-    # 8. Optional Serper search for missing/rejected LinkedIn (skip if already meeting automated publish bar: Company Name + FY + Address)
+    # If website had no valid LI, try Downloaded Data LI -> DDGS -> Serper cached candidate maps
+    if not result["linkedin"] and isinstance(smcp_data, dict):
+        smcp_li = str(smcp_data.get("linkedin") or "").strip()
+        if smcp_li and not _is_known_mismatched_li(smcp_li):
+            result["linkedin"] = smcp_li
+            field_sources["linkedin"] = "downloaded_data"
+            await _run_linkedin_validation_pass()
+
+    if not result["linkedin"]:
+        for cand_li, cand_src in _get_candidate_linkedin_list(dom):
+            if cand_li and not _is_known_mismatched_li(cand_li):
+                result["linkedin"] = cand_li
+                field_sources["linkedin"] = cand_src
+                await _run_linkedin_validation_pass()
+                if result["linkedin"]:
+                    break
+
+    # Phase 3: Fill ONLY missing fields in strict priority order (never overriding verified LinkedIn)
+    # 3a. Priority 2: Downloaded Data (`smcp_lookup.sqlite3`, `logo_picks.json`)
+    _merge_external(smcp_data, source_label="downloaded_data")
+    if not result["logo"]:
+        lp = _get_logo_picks().get(dom, "")
+        if lp:
+            result["logo"] = lp
+            field_sources["logo"] = "downloaded_data"
+
+    # 3b. Priority 3: Website scrape data (`raw_html`, subpages)
+    for k, val in website_fields.items():
+        if k != "linkedin" and not result[k] and val:
+            result[k] = val
+            field_sources[k] = "website"
+
+    # 3c. Priority 5: Live Serper search for missing LinkedIn (if still missing & not already publishable)
     already_publishable = bool(
         result.get("company_name") and result.get("fy") and result.get("address")
     )
@@ -2369,6 +2423,36 @@ async def extract_company_data_points(
         if serper_li and not _is_known_mismatched_li(serper_li):
             result["linkedin"] = serper_li
             field_sources["linkedin"] = "serper"
+            await _run_linkedin_validation_pass()
+
+    # 3d. Priority 6: 3rd Party Enrichment (`ce_cache.json`, live SMCP API & CompanyEnrich) ONLY for still-missing fields
+    ce_cache = _get_ce_cache()
+    ce_hit = ce_cache.get(dom) or ce_cache.get(f"www.{dom}")
+    if isinstance(ce_hit, dict):
+        _merge_external({
+            "company_name": ce_hit.get("name") or ce_hit.get("company_name") or "",
+            "fy": _clean_fy(ce_hit.get("founded_year") or ce_hit.get("fy") or ""),
+            "logo": ce_hit.get("logo_url") or ce_hit.get("logo") or "",
+            "address": ce_hit.get("address") or ce_hit.get("headquarters") or "",
+            "linkedin": ce_hit.get("linkedin_url") or ce_hit.get("linkedin") or "",
+            "social_media": ce_hit.get("social_media") or "",
+            "email": ce_hit.get("email") or "",
+            "phone": ce_hit.get("phone") or "",
+        }, source_label="third_party_enrichment")
+    if result["linkedin"]:
+        await _run_linkedin_validation_pass()
+
+    if session is not None and any(not result[k] for k in ("company_name", "fy", "address", "linkedin", "logo")):
+        smcp_live, ce_live = await asyncio.gather(
+            _lookup_tracxn_smcp_api(session, dom, tr_client=tr_client),
+            _lookup_companyenrich(session, dom),
+            return_exceptions=True,
+        )
+        if isinstance(smcp_live, dict):
+            _merge_external(smcp_live, source_label="third_party_enrichment")
+        if isinstance(ce_live, dict):
+            _merge_external(ce_live, source_label="third_party_enrichment")
+        if result["linkedin"]:
             await _run_linkedin_validation_pass()
 
     # Final normalization & quality gates BEFORE single combined Extract+QA LLM call
