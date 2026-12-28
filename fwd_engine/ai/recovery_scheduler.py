@@ -22,6 +22,7 @@ still stranded, this scheduler drives two strictly ordered recovery tiers until 
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from fwd_engine.core.local_cache import is_nim_dead_domain
@@ -207,9 +208,20 @@ def select_nim_recovery_candidates(
     start_row_num: int,
     get_cache: Callable[[str], Optional[Dict[str, Any]]],
     attempts_map: Optional[Dict[str, int]] = None,
-    max_attempts: int = 5,
+    max_attempts: int = 20,
+    max_gemini_attempts: int = 5,
+    gemini_attempts_map: Optional[Dict[str, int]] = None,
+    cooldown_map: Optional[Dict[str, float]] = None,
+    now_ts: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
-    """Collects and prioritizes Tier 1 NIM recovery candidates across all sheet rows."""
+    """Collects and prioritizes Tier 1 NIM/Gemini recovery candidates across all sheet rows.
+
+    Split retry caps:
+      - Paid Gemini (`post_nim_feed_check`): hard-capped at `max_gemini_attempts` (default 5).
+      - Free NIM & post-NIM stages (`nim_sd_ld`, `nim_if`, `nim_feed`, `post_nim_cdp_publish`):
+        capped at `max_attempts` (default 20; 0 = unlimited until 23:30 IST), with optional
+        per-domain `cooldown_map` so a stuck NIM domain defers to Tier 2 without being dropped.
+    """
     stage_order = {
         "nim_sd_ld": 1,
         "nim_if": 2,
@@ -217,6 +229,7 @@ def select_nim_recovery_candidates(
         "post_nim_feed_check": 4,
         "post_nim_cdp_publish": 5,
     }
+    eff_now = time.time() if now_ts is None else float(now_ts)
     seen: set = set()
     candidates: List[Dict[str, Any]] = []
     for idx, row in enumerate(rows):
@@ -224,18 +237,26 @@ def select_nim_recovery_candidates(
         if not domain or domain in seen:
             continue
         seen.add(domain)
-        if attempts_map and attempts_map.get(domain, 0) >= max_attempts:
-            continue
         c_rec = get_cache(domain)
         ok, stage = is_nim_recovery_candidate(row, c_rec)
-        if ok:
-            candidates.append({
-                "row_num": start_row_num + idx,
-                "row": row,
-                "domain": domain,
-                "stage": stage,
-                "order": stage_order.get(stage, 9),
-            })
+        if not ok:
+            continue
+        if stage == "post_nim_feed_check":
+            gem_map = gemini_attempts_map if gemini_attempts_map is not None else attempts_map
+            if gem_map and max_gemini_attempts > 0 and gem_map.get(domain, 0) >= max_gemini_attempts:
+                continue
+        else:
+            if attempts_map and max_attempts > 0 and attempts_map.get(domain, 0) >= max_attempts:
+                continue
+            if cooldown_map and float(cooldown_map.get(domain, 0.0) or 0.0) > eff_now:
+                continue
+        candidates.append({
+            "row_num": start_row_num + idx,
+            "row": row,
+            "domain": domain,
+            "stage": stage,
+            "order": stage_order.get(stage, 9),
+        })
     candidates.sort(key=lambda item: (item["order"], item["row_num"]))
     return candidates
 

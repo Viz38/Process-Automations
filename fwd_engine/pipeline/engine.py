@@ -8480,13 +8480,18 @@ async def _run_pipeline_core(start_row: int = None, mode: str = None, sheet_id: 
                 select_priority_scrape_recovery_candidates,
             )
 
-            max_nim_attempts = max(1, int(os.getenv("POST_PASS1_MAX_NIM_ATTEMPTS", "5") or 5))
+            max_nim_attempts = max(0, int(os.getenv("POST_PASS1_MAX_NIM_ATTEMPTS", "20") or 20))
+            max_gemini_attempts = max(1, int(os.getenv("POST_PASS1_MAX_GEMINI_ATTEMPTS", "5") or 5))
+            nim_cooldown_every = max(1, int(os.getenv("POST_PASS1_NIM_COOLDOWN_EVERY", "5") or 5))
+            nim_cooldown_sec = max(30, int(os.getenv("POST_PASS1_NIM_COOLDOWN_SEC", "600") or 600))
             max_stagnant_nim = max(1, int(os.getenv("POST_PASS1_MAX_STAGNANT_NIM_ROUNDS", "3") or 3))
             stagnant_backoff_sec = max(30, int(os.getenv("POST_PASS1_STAGNANT_BACKOFF_SEC", "300") or 300))
             max_scrape_attempts = max(1, int(os.getenv("POST_PASS1_MAX_SCRAPE_ATTEMPTS", "2") or 2))
             scrape_chunk_size = max(10, int(os.getenv("POST_PASS1_SCRAPE_CHUNK_SIZE", "40") or 40))
 
             nim_attempts_map: Dict[str, int] = {}
+            gemini_attempts_map: Dict[str, int] = {}
+            nim_cooldown_map: Dict[str, float] = {}
             scrape_attempts_map: Dict[str, int] = {}
             stagnant_nim_rounds = 0
             any_recovered_since_review = False
@@ -8524,6 +8529,10 @@ async def _run_pipeline_core(start_row: int = None, mode: str = None, sheet_id: 
                         get_cache=lambda d: LOCAL_CACHE.get_record(d) if 'LOCAL_CACHE' in globals() else None,
                         attempts_map=nim_attempts_map,
                         max_attempts=max_nim_attempts,
+                        max_gemini_attempts=max_gemini_attempts,
+                        gemini_attempts_map=gemini_attempts_map,
+                        cooldown_map=nim_cooldown_map,
+                        now_ts=time.time(),
                     )
 
                     if nim_cands:
@@ -8561,7 +8570,16 @@ async def _run_pipeline_core(start_row: int = None, mode: str = None, sheet_id: 
                             if os.path.exists(STOP_FILE) or is_5am_ist_cutoff() or is_nim_drain_cutoff_window() or os.path.exists(FLUSH_FILE_CORE):
                                 return
                             dom_c = cand["domain"]
-                            nim_attempts_map[dom_c] = nim_attempts_map.get(dom_c, 0) + 1
+                            if cand.get("stage") == "post_nim_feed_check":
+                                gemini_attempts_map[dom_c] = gemini_attempts_map.get(dom_c, 0) + 1
+                            else:
+                                prev_cnt = nim_attempts_map.get(dom_c, 0) + 1
+                                nim_attempts_map[dom_c] = prev_cnt
+                                if (
+                                    prev_cnt % nim_cooldown_every == 0
+                                    and (max_nim_attempts == 0 or prev_cnt < max_nim_attempts)
+                                ):
+                                    nim_cooldown_map[dom_c] = time.time() + nim_cooldown_sec
                             try:
                                 await Integrated_Process_domain(
                                     rec_session,
@@ -8607,6 +8625,10 @@ async def _run_pipeline_core(start_row: int = None, mode: str = None, sheet_id: 
                             get_cache=lambda d: LOCAL_CACHE.get_record(d) if 'LOCAL_CACHE' in globals() else None,
                             attempts_map=nim_attempts_map,
                             max_attempts=max_nim_attempts,
+                            max_gemini_attempts=max_gemini_attempts,
+                            gemini_attempts_map=gemini_attempts_map,
+                            cooldown_map=nim_cooldown_map,
+                            now_ts=time.time(),
                         )
                         if len(remaining_t1) < len(nim_cands):
                             stagnant_nim_rounds = 0
@@ -8629,10 +8651,36 @@ async def _run_pipeline_core(start_row: int = None, mode: str = None, sheet_id: 
 
                     # --- TIER 2: Priority Waterfall Re-Scrape Recovery (ONLY after Tier 1 is empty & before 23:00 IST) ---
                     if is_pre_cutoff_window() or mode_arg != "full":
+                        await _finalize_to_be_checked_rows(rec_session, pf_rec)
+                        cooling_after_scrape = select_nim_recovery_candidates(
+                            pf_rec,
+                            start_row_num=start_row_arg,
+                            get_cache=lambda d: LOCAL_CACHE.get_record(d) if 'LOCAL_CACHE' in globals() else None,
+                            attempts_map=nim_attempts_map,
+                            max_attempts=max_nim_attempts,
+                            max_gemini_attempts=max_gemini_attempts,
+                            gemini_attempts_map=gemini_attempts_map,
+                            cooldown_map=None,
+                        )
+                        if mode_arg == "full" and cooling_after_scrape and not is_nim_drain_cutoff_window() and not is_5am_ist_cutoff():
+                            now_c = time.time()
+                            next_wake = min(
+                                (float(nim_cooldown_map.get(c["domain"], now_c + 60.0)) for c in cooling_after_scrape),
+                                default=now_c + 60.0,
+                            )
+                            sleep_c = max(1, min(60, int(next_wake - now_c) + 1))
+                            logging.info(
+                                f"⏳ [Post-Pass-1 Tier 1] Scraping cutoff reached; waiting {sleep_c}s for "
+                                f"{len(cooling_after_scrape)} cooling NIM candidate(s) before 23:30 IST..."
+                            )
+                            for _ in range(sleep_c):
+                                if os.path.exists(STOP_FILE) or is_5am_ist_cutoff() or is_nim_drain_cutoff_window() or os.path.exists(FLUSH_FILE_CORE):
+                                    break
+                                await asyncio.sleep(1)
+                            continue
                         logging.info(
                             "🏁 [Post-Pass-1 Recovery] Tier 1 complete and scraping cutoff active (or non-full mode). Finalizing TO BE CHECKED rows."
                         )
-                        await _finalize_to_be_checked_rows(rec_session, pf_rec)
                         break
 
                     scrape_cands = select_priority_scrape_recovery_candidates(
@@ -8643,6 +8691,32 @@ async def _run_pipeline_core(start_row: int = None, mode: str = None, sheet_id: 
                         max_attempts=max_scrape_attempts,
                     )
                     if not scrape_cands:
+                        cooling_t1 = select_nim_recovery_candidates(
+                            pf_rec,
+                            start_row_num=start_row_arg,
+                            get_cache=lambda d: LOCAL_CACHE.get_record(d) if 'LOCAL_CACHE' in globals() else None,
+                            attempts_map=nim_attempts_map,
+                            max_attempts=max_nim_attempts,
+                            max_gemini_attempts=max_gemini_attempts,
+                            gemini_attempts_map=gemini_attempts_map,
+                            cooldown_map=None,
+                        )
+                        if cooling_t1 and not is_nim_drain_cutoff_window() and not is_5am_ist_cutoff():
+                            now_c = time.time()
+                            next_wake = min(
+                                (float(nim_cooldown_map.get(c["domain"], now_c + 60.0)) for c in cooling_t1),
+                                default=now_c + 60.0,
+                            )
+                            sleep_c = max(1, min(60, int(next_wake - now_c) + 1))
+                            logging.info(
+                                f"⏳ [Post-Pass-1 Tier 1] {len(cooling_t1)} NIM candidate(s) cooling down (Tier 2 empty). "
+                                f"Waiting {sleep_c}s before resuming retries..."
+                            )
+                            for _ in range(sleep_c):
+                                if os.path.exists(STOP_FILE) or is_5am_ist_cutoff() or is_nim_drain_cutoff_window() or os.path.exists(FLUSH_FILE_CORE):
+                                    break
+                                await asyncio.sleep(1)
+                            continue
                         logging.info("🏁 [Post-Pass-1 Recovery] Both Tier 1 (NIM) and Tier 2 (Waterfall) have 0 recoverable candidates. Finalizing TO BE CHECKED rows.")
                         await _finalize_to_be_checked_rows(rec_session, pf_rec)
                         break
