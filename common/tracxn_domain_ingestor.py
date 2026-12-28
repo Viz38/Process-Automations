@@ -482,8 +482,8 @@ class TracxnDomainIngestor:
 
     @staticmethod
     def _is_open_wip_or_blank_status(val: Any) -> bool:
-        """Return True iff DB Col I status is empty, 'open', or 'wip' (case-insensitive)."""
-        return str(val or "").strip().lower() in ("", "open", "wip")
+        """Return True iff DB Col I status is empty, 'open', 'wip', or 'wip - primary' (case-insensitive)."""
+        return str(val or "").strip().lower() in ("", "open", "wip", "wip - primary")
 
     @classmethod
     def _is_ticket_row_eligible(

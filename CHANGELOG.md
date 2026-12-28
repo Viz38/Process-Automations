@@ -1,6 +1,17 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-28] Include "WIP - Primary" in DB Sheet Col I Eligibility
+Files changed:
+- `common/tracxn_domain_ingestor.py`
+- `common/ie_router.py`
+- `Temp_Test/test_ticket_col_q_open.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+- Added `"wip - primary"` (case-insensitive) to DB `Col I` eligible statuses alongside `""`, `"open"`, and `"wip"` in both `_is_open_wip_or_blank_status()` and `fetch_ticket_ids_map()`.
+Related tests:
+- `python3 -m py_compile common/tracxn_domain_ingestor.py common/ie_router.py Temp_Test/test_ticket_col_q_open.py` (PASS)
+- `python3 -m unittest Temp_Test/test_ticket_col_q_open.py -v` (PASS)
+
 ## [2026-12-28] Switch Ticket Input Exclusively to DB Sheet (gid=1281303344) & Allow Col I = WIP
 Files changed:
 - `common/tracxn_domain_ingestor.py`

@@ -259,7 +259,7 @@ async def fetch_ticket_ids_map(
                 col_q = _clean(row[16]) if len(row) > 16 else ""
                 if is_sec_sheet:
                     col_i = _clean(row[8]).lower() if len(row) > 8 else ""
-                    is_open = (col_q.lower() in ("", "open")) and (col_i in ("", "open", "wip"))
+                    is_open = (col_q.lower() in ("", "open")) and (col_i in ("", "open", "wip", "wip - primary"))
                 else:
                     is_open = col_q.lower() in ("", "open")
                 if domain and ticket_id:
