@@ -472,6 +472,7 @@ def _normalize_record(
         "is_redirected_new_domain": is_redirected_new_domain,
         "is_irrelevant": is_irrelevant,
         "is_not_publishable": is_not_publishable,
+        "is_escalated": bool(if_num == "23" or "ESCALATED" in if_num),
         "is_curation_rejected": is_curation_rejected,
         "is_sent_to_manual": is_sent_to_manual,
         "is_manual_done": is_manual_done,
@@ -624,6 +625,8 @@ def compute_fwd_mis_snapshot(
             "manual_team_hold": 0,
             "blank_status_hold": 0,
             "publish_api_error": 0,
+            "feed_no_auto_snoozed": 0,
+            "feed_no_discovery_manual": 0,
         }
 
     stuck_stats: Dict[str, Any] = {
@@ -769,6 +772,11 @@ def compute_fwd_mis_snapshot(
             m["not_publishable"] += 1
 
         m["accepted"] += 1
+        # Exclude Marked Irrelevant from Sections 2, 3, 4, and 5;
+        # keep Not Publishable (Feed Check="No" / Escalated) inside S2–S4 and route it to S5 other_fail
+        # so S1 Sent forward == S2 == S3 == S4 == Stuck + Published.
+        if r.get("is_irrelevant"):
+            continue
         if r.get("has_min_cdp"):
             m["cdp_sent_forward"] += 1
         if r["has_sd_ld"]:
@@ -933,7 +941,7 @@ def compute_fwd_mis_snapshot(
             if r["has_other_sm"]: auto_dp[6] += 1
             if r["has_email"]: auto_dp[7] += 1
             if r["has_phone"]: auto_dp[8] += 1
-        elif not is_curation_rej:
+        elif not r.get("is_irrelevant"):
             if r["is_sent_to_manual"]:
                 m["sent_to_manual"] += 1
             else:
@@ -977,9 +985,17 @@ def compute_fwd_mis_snapshot(
                     combo_key = "cn_plus_req"
                 legacy_key = "single_or_optional"
             stuck_stats["total"] += 1
-            # Keep CDP Failures strictly for rows actually missing publish CDP;
-            # curation-complete rows that passed CDP bar yet stayed unpublished go to other_fail.
-            if st_key == "cdp_fail" and combo_key == "cn_plus_req":
+            # Route Feed Check="No" / Escalated (IF=23) / REJECTED into other_fail split,
+            # and keep CDP Failures strictly for rows actually missing publish CDP.
+            if r.get("is_not_publishable"):
+                o_key = "feed_no_discovery_manual" if (r["is_sent_to_manual"] or r.get("is_escalated")) else "feed_no_auto_snoozed"
+                stuck_stats["other_fail"]["total"] += 1
+                stuck_stats["other_fail"][o_key] += 1
+                stuck_stats["all_stages"]["total"] += 1
+                stuck_stats["all_stages"][combo_key] += 1
+                if combo_key != "no_data":
+                    stuck_stats["all_stages"][legacy_key] += 1
+            elif st_key == "cdp_fail" and combo_key == "cn_plus_req":
                 pub_u = str(r.get("pub_st") or "").strip().upper()
                 if pub_u.startswith("HTTP_") or pub_u in ("NOT_PUBLISHABLE", "FAILED", "ERROR", "INVALID_ID"):
                     o_key = "publish_api_error"
