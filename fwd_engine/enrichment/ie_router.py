@@ -1135,6 +1135,7 @@ async def sync_ie_clear_times(
     now_ist: str = "",
     main_sheet_id: str = "",
     cycle_ctx: Optional[IECycleContext] = None,
+    queue_ws: Any = None,
 ) -> int:
     if not now_ist:
         now_ist = get_ist_now_str()
@@ -1245,12 +1246,24 @@ async def sync_ie_clear_times(
     cleared = 0
     if pending_done_items:
         validation_out: Dict[str, Tuple[bool, bool]] = {}
-        await sync_completed_ie_rows_to_main_sheet(
-            agc,
-            [item[4] for item in pending_done_items],
-            main_sheet_id=main_sheet_id,
-            validation_out=validation_out,
-        )
+        if queue_ws is not None:
+            from fwd_engine.enrichment.manual_queue import sync_completed_ie_rows_to_queue
+            await sync_completed_ie_rows_to_queue(
+                agc,
+                queue_ws,
+                [item[4] for item in pending_done_items],
+                now_ist=now_ist,
+                main_sheet_id=main_sheet_id,
+                validation_out=validation_out,
+                mirror_to_main=True,
+            )
+        else:
+            await sync_completed_ie_rows_to_main_sheet(
+                agc,
+                [item[4] for item in pending_done_items],
+                main_sheet_id=main_sheet_id,
+                validation_out=validation_out,
+            )
         for idx, sid, _ws, r_num, row, cur_done, cdp_done in pending_done_items:
             dkey = _ie_col(row, IE_IDX_DOMAIN, 1).lower()
             # Default to (False, False) when domain wasn't synced or publish failed so Clear Time is never stamped prematurely!
@@ -1266,7 +1279,13 @@ async def sync_ie_clear_times(
             cleared += 1
 
     if pending_rejections:
-        await _sync_rejected_ie_rows_to_main_sheet(agc, [item[4] for item in pending_rejections], now_ist, main_sheet_id=main_sheet_id)
+        if queue_ws is not None:
+            from fwd_engine.enrichment.manual_queue import sync_rejected_ie_rows_to_queue
+            await sync_rejected_ie_rows_to_queue(
+                agc, queue_ws, [item[4] for item in pending_rejections], now_ist, main_sheet_id=main_sheet_id
+            )
+        else:
+            await _sync_rejected_ie_rows_to_main_sheet(agc, [item[4] for item in pending_rejections], now_ist, main_sheet_id=main_sheet_id)
         for idx, sid, _ws, r_num, _row in pending_rejections:
             updates_by_sid.setdefault(sid, []).append({"range": f"{clr_col}{r_num}", "values": [[now_ist]]})
             _mark_virtual_row(sid, r_num, IE_IDX_CLEAR_TIME, now_ist)
@@ -1277,6 +1296,22 @@ async def sync_ie_clear_times(
         esc_updates, esc_assign, esc_comp, esc_cleared = await _apply_escalations_to_managers(
             agc, ws_by_sid, pending_escalations, now_ist, main_sheet_id=main_sheet_id, rows_by_sid=rows_by_sid
         )
+        if queue_ws is not None:
+            try:
+                from fwd_engine.enrichment.manual_queue import record_escalations_on_queue
+                esc_q_items = [
+                    (
+                        _ie_col(erow, IE_IDX_DOMAIN, 1),
+                        _ie_col(erow, IE_IDX_PROFILE_ID, 2),
+                        _clean(mgr.get("name")),
+                        _build_sheet_hyperlink(mgr["sheet_id"], mgr.get("name", "")) if mgr.get("sheet_id") else "",
+                        _ie_col(erow, IE_IDX_FUNNEL_COMMENTS, 23),
+                    )
+                    for _ie_i, _ie_s, _ws_ie, _ie_rn, erow, mgr in pending_escalations
+                ]
+                await record_escalations_on_queue(queue_ws, esc_q_items)
+            except Exception as eq_err:
+                logging.warning(f"IE Escalation: Queue update error: {eq_err}")
         for esid, elist in esc_updates.items():
             updates_by_sid.setdefault(esid, []).extend(elist)
         for _ie_i, _ie_s, _ws_ie, ie_rnum, _row, _mgr in pending_escalations:
@@ -1937,28 +1972,134 @@ async def sync_ss_completed_and_publish(agc: Any, main_sheet_id: str = "", start
     return 0
 
 
-async def run_ie_clear_time_monitor(agc: Any, interval_seconds: int = 300) -> None:
-    """Every 5 minutes (300s), sync completed 37-col IE rows and dispatch pending P0 rows."""
-    while True:
+async def _sweep_main_ss_and_non_p0_skips(
+    agc: Any,
+    main_sheet_id: str = "",
+    start_row: int = 3,
+    cycle_ctx: Optional[IECycleContext] = None,
+) -> None:
+    """Keep SS handoff sweep for auto-published FWD-1..4 rows active during queue mode."""
+    from fwd_engine.enrichment.ss_handoff import extract_published_records_from_main_rows, push_published_domains_to_ss
+    for t_sid in _get_target_main_sheet_ids(main_sheet_id):
         try:
-            paused = await should_pause_ie_monitor_for_midnight_reset(agc)
-        except Exception:
-            paused = False
-        if paused:
-            logging.info("IE Monitor: Paused during midnight reset window awaiting IE - Assignment History completion.")
+            if cycle_ctx is not None:
+                _sh, _ws, all_rows = await cycle_ctx.get_worksheet_and_rows(agc, t_sid, MAIN_CONSOLE_TAB_NAME)
+            else:
+                sh = await _open_by_key_with_failover(agc, t_sid)
+                ws = await sh.worksheet(MAIN_CONSOLE_TAB_NAME)
+                all_rows = await _ws_get_all_values(ws)
+            pub_recs = extract_published_records_from_main_rows(all_rows[max(start_row - 1, 0):])
+            if pub_recs:
+                await push_published_domains_to_ss(pub_recs, agc=agc)
+        except Exception as err:
+            logging.warning(f"IE Queue Monitor: SS handoff sweep error ({t_sid}): {err}")
+
+
+async def _run_daily_queue_archive_if_due(agc: Any, queue_sh: Any, queue_ws: Any) -> None:
+    """Archive terminal rows once/day right after midnight reset completes (idempotent disk marker)."""
+    from pathlib import Path
+    from fwd_engine.enrichment.manual_queue import archive_terminal_queue_rows
+    now_dt = datetime.datetime.now(IST)
+    today_tag = now_dt.strftime("%Y-%m-%d")
+    marker_dir = Path("runtime") / "manual_queue_archive"
+    marker = marker_dir / f".archived_{today_tag}.done"
+    if marker.exists():
+        return
+    # Archive previous month's terminal rows on day 1, else current month
+    arch_dt = now_dt - datetime.timedelta(days=1) if now_dt.hour < 6 else now_dt
+    month_key = arch_dt.strftime("%Y-%m")
+    res = await archive_terminal_queue_rows(agc, queue_sh, queue_ws, month_key=month_key)
+    if "error" not in res:
+        marker_dir.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{res.get('archived', 0)}\n", encoding="utf-8")
+        if res.get("archived", 0):
+            logging.info(f"Manual Queue Archive: Moved {res['archived']} terminal row(s) to {month_key}.")
+
+
+async def run_ie_clear_time_monitor(
+    agc: Any,
+    interval_seconds: int = 300,
+    max_iterations: Optional[int] = None,
+) -> None:
+    """
+    Every 5 minutes (300s), sync completed 37-col IE rows, enqueue FWD-1..4 eligible rows
+    into the cumulative 73-col queue (when `FWD_PENDING_MANUAL_SHEET_ID` is set), archive
+    terminal rows nightly after reset, and dispatch weighted P0 + aged Non-P0 batches.
+    Enforces `23:45 IST` cutoff so Tracxn writes & dispatches settle before midnight reset.
+    """
+    from fwd_engine.core.local_cache import is_tracxn_write_cutoff_window
+    from fwd_engine.enrichment.manual_queue import (
+        QUEUE_TAB_NAME,
+        dispatch_from_queue_to_ies,
+        enqueue_all_main_sheets_to_queue,
+        get_pending_manual_sheet_id,
+    )
+
+    iterations = 0
+    while max_iterations is None or iterations < max_iterations:
+        iterations += 1
+        now_ist_dt = datetime.datetime.now(IST)
+        if is_tracxn_write_cutoff_window(now_ist_dt):
+            logging.info("IE Monitor: Paused during 23:45+ IST Tracxn write cutoff before midnight reset.")
         else:
-            cycle_ctx = IECycleContext()
             try:
-                cleared = await sync_ie_clear_times(agc, cycle_ctx=cycle_ctx)
-                if cleared:
-                    logging.info(f"IE Clear Time Monitor: Stamped Clear Time for {cleared} rows.")
-            except Exception as err:
-                logging.error(f"IE Clear Time Monitor error: {err}")
-            try:
-                dispatch_res = await dispatch_pending_ie_from_main_sheet(agc, cycle_ctx=cycle_ctx)
-                assigned = len(dispatch_res.get("assigned_domains", []) if isinstance(dispatch_res, dict) else [])
-                if assigned:
-                    logging.info(f"IE 5-Min Dispatch Monitor: Assigned {assigned} P0 domain(s) to 'In' IEs.")
-            except Exception as derr:
-                logging.error(f"IE 5-Min Dispatch Monitor error: {derr}")
+                paused = await should_pause_ie_monitor_for_midnight_reset(agc)
+            except Exception:
+                paused = False
+            if paused:
+                logging.info("IE Monitor: Paused during midnight reset window awaiting IE - Assignment History completion.")
+            else:
+                cycle_ctx = IECycleContext()
+                queue_sid = get_pending_manual_sheet_id()
+                queue_sh = None
+                queue_ws = None
+                if queue_sid:
+                    try:
+                        queue_sh, queue_ws, _ = await cycle_ctx.get_worksheet_and_rows(agc, queue_sid, QUEUE_TAB_NAME)
+                    except Exception as q_open_err:
+                        logging.error(f"Manual Queue: Could not open {queue_sid}: {q_open_err}")
+
+                try:
+                    cleared = await sync_ie_clear_times(agc, cycle_ctx=cycle_ctx, queue_ws=queue_ws)
+                    if cleared:
+                        logging.info(f"IE Clear Time Monitor: Stamped Clear Time for {cleared} rows.")
+                except Exception as err:
+                    logging.error(f"IE Clear Time Monitor error: {err}")
+
+                if queue_ws is not None and queue_sh is not None:
+                    try:
+                        await _sweep_main_ss_and_non_p0_skips(agc, cycle_ctx=cycle_ctx)
+                    except Exception as ss_err:
+                        logging.warning(f"IE Queue Monitor SS sweep warning: {ss_err}")
+                    try:
+                        enq = await enqueue_all_main_sheets_to_queue(agc, queue_ws, cycle_ctx=cycle_ctx)
+                        if enq.get("enqueued") or enq.get("upgraded_p0"):
+                            logging.info(
+                                f"Manual Queue Enqueue: +{enq['enqueued']} new, "
+                                f"{enq['upgraded_p0']} upgraded P0, {enq['deduped']} deduped."
+                            )
+                    except Exception as enq_err:
+                        logging.error(f"Manual Queue Enqueue error: {enq_err}")
+                    try:
+                        await _run_daily_queue_archive_if_due(agc, queue_sh, queue_ws)
+                    except Exception as arch_err:
+                        logging.error(f"Manual Queue Archive error: {arch_err}")
+                    try:
+                        dispatch_res = await dispatch_from_queue_to_ies(agc, queue_ws, cycle_ctx=cycle_ctx)
+                        assigned = len(dispatch_res.get("assigned_domains", []) if isinstance(dispatch_res, dict) else [])
+                        if assigned:
+                            logging.info(f"Manual Queue Dispatch: Assigned {assigned} domain(s) to 'In' IEs.")
+                    except Exception as derr:
+                        logging.error(f"Manual Queue Dispatch error: {derr}")
+                else:
+                    try:
+                        dispatch_res = await dispatch_pending_ie_from_main_sheet(agc, cycle_ctx=cycle_ctx)
+                        assigned = len(dispatch_res.get("assigned_domains", []) if isinstance(dispatch_res, dict) else [])
+                        if assigned:
+                            logging.info(f"IE 5-Min Dispatch Monitor: Assigned {assigned} P0 domain(s) to 'In' IEs.")
+                    except Exception as derr:
+                        logging.error(f"IE 5-Min Dispatch Monitor error: {derr}")
+
+        if max_iterations is not None and iterations >= max_iterations:
+            break
         await asyncio.sleep(interval_seconds)

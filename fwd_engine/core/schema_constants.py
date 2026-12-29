@@ -1012,3 +1012,94 @@ async def ensure_operations_62col_schema(ws: Any) -> bool:
 
 
 ensure_operations_49col_schema = ensure_operations_62col_schema
+
+
+# =============================================================================
+# 73-Column Cumulative FWD Pending Manual Queue (`A..BU` / idx 0..72)
+# Mirrors 62-col Ops schema with +1 shift from Col U (`TECH CRAWLER STATUS`)
+# onward to fit `Received Timestamp` (R), `Shared to IE Timestamp` (S), and
+# `Curation IE Clear Time` (T), plus 10 queue metadata columns in BL..BU.
+# =============================================================================
+PQ_TOTAL_SCHEMA_COLUMNS: Final[int] = 73
+PQ_SHIFT_FROM_TC: Final[int] = 1
+PQ_IDX_DOMAIN: Final[int] = 0
+PQ_IDX_PLATFORM_LINK: Final[int] = 8
+PQ_IDX_PROFILE_ID: Final[int] = 10
+PQ_IDX_RECEIVED_TS: Final[int] = 17           # Col R
+PQ_IDX_SHARED_TS: Final[int] = 18             # Col S
+PQ_IDX_CURATION_CLEAR_TS: Final[int] = 19     # Col T
+PQ_IDX_RAW_DATA: Final[int] = 29              # Col AD
+PQ_IDX_SD: Final[int] = 34                    # Col AI
+PQ_IDX_LD: Final[int] = 35                    # Col AJ
+PQ_IDX_IF_NUM: Final[int] = 36                # Col AK
+PQ_IDX_IF_NAME: Final[int] = 37               # Col AL
+PQ_IDX_IF_ID: Final[int] = 38                 # Col AM
+PQ_IDX_FEED_NUM: Final[int] = 39              # Col AN
+PQ_IDX_FEED_NAME: Final[int] = 40             # Col AO
+PQ_IDX_FEED_ID: Final[int] = 41               # Col AP
+PQ_IDX_FEED_VERIFICATION: Final[int] = 42     # Col AQ
+PQ_IDX_PUB_FUNNEL_NAME: Final[int] = 43       # Col AR
+PQ_IDX_PUB_FUNNEL_ID: Final[int] = 44         # Col AS
+PQ_IDX_CF_IF_STATUS: Final[int] = 45          # Col AT
+PQ_IDX_CF_IF_TIME: Final[int] = 46            # Col AU
+PQ_IDX_IF_PF_STATUS: Final[int] = 47          # Col AV
+PQ_IDX_IF_PF_TIME: Final[int] = 48            # Col AW
+PQ_IDX_HASHTAGS_ADDED: Final[int] = 49        # Col AX
+PQ_IDX_COMPANY_NAME: Final[int] = 50          # Col AY
+PQ_IDX_FY: Final[int] = 51                    # Col AZ
+PQ_IDX_LOGO: Final[int] = 52                  # Col BA
+PQ_IDX_ADDRESS: Final[int] = 53               # Col BB
+PQ_IDX_LINKEDIN: Final[int] = 54              # Col BC
+PQ_IDX_SOCIAL_MEDIA: Final[int] = 55          # Col BD
+PQ_IDX_EMAIL: Final[int] = 56                 # Col BE
+PQ_IDX_PHONE: Final[int] = 57                 # Col BF
+PQ_IDX_PUBLISHED_STATUS: Final[int] = 58      # Col BG
+PQ_IDX_CURATION_TYPE: Final[int] = 59         # Col BH
+PQ_IDX_MANUAL_WORK: Final[int] = 60           # Col BI
+PQ_IDX_CURATION_SHEET: Final[int] = 61        # Col BJ
+PQ_IDX_CDP_SHEET: Final[int] = 62             # Col BK
+PQ_IDX_QUEUE_STATUS: Final[int] = 63          # Col BL
+PQ_IDX_CDP_CLEAR_TS: Final[int] = 64          # Col BM
+PQ_IDX_SOURCE_SHEET: Final[int] = 65          # Col BN
+PQ_IDX_P0_FLAG: Final[int] = 66               # Col BO
+PQ_IDX_LAST_ASSIGNED_DATE: Final[int] = 67    # Col BP
+PQ_IDX_CURATION_DONE: Final[int] = 68         # Col BQ
+PQ_IDX_CDP_DONE: Final[int] = 69              # Col BR
+PQ_IDX_ESC_REJECT_REASON: Final[int] = 70     # Col BS
+PQ_IDX_IE_COMMENTS: Final[int] = 71           # Col BT
+PQ_IDX_SS_SHARED_TS: Final[int] = 72          # Col BU
+
+PQ_RAW_ID_COLS: Final[Tuple[int, ...]] = (2, 4, 6, 10, 38, 41, 44)  # C, E, G, K, AM, AP, AS
+
+PQ_ROW1_HEADERS: Final[Tuple[str, ...]] = (
+    "INPUT", *([""] * 16),
+    "Manual Work Done", "", "",
+    "TECH CRAWLER STATUS", *([""] * 13),
+    "LLM Predictions", *([""] * 10),
+    "TRACXN APIs", *([""] * 4),
+    "Company Data Points", *([""] * 7),
+    "Published",
+    "Failure",
+    "Manual Curation Details", "", "",
+    "Queue Metadata", *([""] * 9),
+)
+
+PQ_ROW2_HEADERS: Final[Tuple[str, ...]] = (
+    *OPS_ROW2_HEADERS[:17],
+    "Received Timestamp",
+    "Shared to IE Timestamp",
+    "Curation IE Clear Time",
+    *OPS_ROW2_HEADERS[19:],
+    "Queue Status",
+    "CDP IE Clear Time",
+    "Source Sheet",
+    "P0 Flag",
+    "Last Assigned Date",
+    "Curation Done",
+    "CDP Done",
+    "Escalated To / Reject Reason",
+    "IE Comments",
+    "SS Shared Timestamp",
+)
+
+PQ_SECTION_LEFT_BORDER_COLS: Final[Tuple[int, ...]] = (17, 20, 34, 45, 50, 58, 59, 60, 63)
