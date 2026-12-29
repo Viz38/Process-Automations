@@ -1,6 +1,14 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Bring All Dropped DB Sheet Domains to OR Console with Appropriate Status
+Files changed:
+- `common/tracxn_domain_ingestor.py`
+Reason:
+Extended `_resolve_and_backfill_extra_rows()` / `ingest_domains_for_sheet()` so unresolved or failed Tracxn DP-creation DB sheet rows (`not new_dp`) are also appended to OR Console as `Col AJ = "Rejected"` with the exact reason in `Col L` and `Col E/F` stamped, alongside `parent_domain_exists` rows (`Col AJ = "ALREADY_PUBLISHED"`).
+Related tests:
+- `python3 -m py_compile common/tracxn_domain_ingestor.py` (PASS)
+
 ## [2026-12-29] Add Skipped Double-Dot Subdomains to OR Console as ALREADY_PUBLISHED
 Files changed:
 - `common/tracxn_domain_ingestor.py`

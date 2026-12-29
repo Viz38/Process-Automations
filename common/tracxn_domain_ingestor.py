@@ -649,11 +649,14 @@ class TracxnDomainIngestor:
             if st == "parent_domain_exists":
                 parent_dom = str(info.get("parent_domain") or "").strip()
                 parent_link = f"https://platform.tracxn.com/e/company/companyprofile/{new_dp}/" if new_dp else ""
-                parent_exists_rows.append((ticket_id, dom, new_dp, parent_link, parent_dom))
+                parent_exists_rows.append((ticket_id, dom, new_dp, parent_link, "ALREADY_PUBLISHED", f"Already Published (single dot): {parent_dom}" if parent_dom else "Already Published (single dot)"))
                 logger.info(f"[{s_name}] Marking TS1 subdomain '{dom}' as ALREADY_PUBLISHED ({ALREADY_PUBLISHED_SINGLE_DOT}: {parent_dom}).")
                 continue
             if not new_dp:
-                logger.warning(f"[{s_name}] Could not resolve/create Tracxn ID for TS1 domain '{dom}' ({st}: {info.get('error_message')}).")
+                err_msg = str(info.get("error_message") or "").strip()
+                reason = f"{st}: {err_msg}".strip(": ") if (st or err_msg) else "Unresolved Tracxn Domain Profile ID"
+                parent_exists_rows.append((ticket_id, dom, "", "", "Rejected", reason[:240]))
+                logger.warning(f"[{s_name}] Marking TS1 domain '{dom}' as Rejected on Console ({reason}).")
                 continue
 
             new_link = f"https://platform.tracxn.com/e/company/companyprofile/{new_dp}/"
@@ -1065,19 +1068,19 @@ class TracxnDomainIngestor:
                 row_41[40] = ticket_source_map.get(dom) or default_ts1_url
                 new_rows_57.append(row_41)
                 extra_added += 1
-            for ticket_id, dom, parent_dp, parent_link, parent_dom in getattr(self, "_last_parent_exists_rows", []) or []:
+            for ticket_id, dom, dp_id_val, dp_link_val, drop_status, drop_reason in getattr(self, "_last_parent_exists_rows", []) or []:
                 if dom in domain_seen:
                     continue
                 domain_seen.add(dom)
                 row_41 = [""] * 41
                 row_41[0] = ticket_id
                 row_41[1] = dom
-                row_41[2] = parent_dp
-                row_41[3] = parent_link
+                row_41[2] = dp_id_val
+                row_41[3] = dp_link_val
                 row_41[4] = added_time_str
                 row_41[5] = added_time_str
-                row_41[11] = f"Already Published (single dot): {parent_dom}" if parent_dom else "Already Published (single dot)"
-                row_41[35] = "ALREADY_PUBLISHED"
+                row_41[11] = drop_reason
+                row_41[35] = drop_status
                 row_41[40] = ticket_source_map.get(dom) or default_ts1_url
                 new_rows_57.append(row_41)
                 extra_added += 1
