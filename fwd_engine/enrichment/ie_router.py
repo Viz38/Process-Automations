@@ -1714,9 +1714,9 @@ async def dispatch_pending_ie_from_main_sheet(
             if not needs_dispatch or pub_st in ("published", "already_published", "rejected", "snoozed"):
                 continue
 
-            # Allow P0 payloads, Non-P0 Feed Check == "Yes" (CPT - Manual), OR any ESCALATED case (Discovery - Manual)
+            # Only P0 payloads are sent for manual curation; Non-P0 rows are skipped.
             _row_is_p0 = is_p0_payload(row)
-            if not _row_is_p0 and not _is_non_p0_feed_yes_cpt_eligible(row) and not _is_non_p0_escalated_eligible(row):
+            if not _row_is_p0:
                 skip_updates.append({"range": f"{mw_col}{idx}", "values": [["Skipped (Non-P0)"]]})
                 continue
 

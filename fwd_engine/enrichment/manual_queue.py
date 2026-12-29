@@ -248,7 +248,7 @@ def ops_row_to_queue_row(
 
 
 def _is_ops_row_eligible_for_queue(row: Sequence[Any]) -> bool:
-    """Apply identical P0 / Non-P0 Feed=Yes CDP / Escalated filter used by IE routing."""
+    """Only P0 payload rows are sent to manual curation; Non-P0 rows are dropped."""
     if not row or not _clean(row[OP_IDX_DOMAIN] if len(row) > OP_IDX_DOMAIN else ""):
         return False
     mw = _clean(row[OP_IDX_MANUAL_WORK] if len(row) > OP_IDX_MANUAL_WORK else "").upper()
@@ -257,11 +257,7 @@ def _is_ops_row_eligible_for_queue(row: Sequence[Any]) -> bool:
         return False
     if pub_st in ("published", "already_published", "rejected", "snoozed"):
         return False
-    if is_p0_payload(row):
-        return True
-    from fwd_engine.enrichment.ie_router import _is_non_p0_escalated_eligible, _is_non_p0_feed_yes_cpt_eligible
-    row_list = ["" if v is None else str(v) for v in row]
-    return _is_non_p0_feed_yes_cpt_eligible(row_list) or _is_non_p0_escalated_eligible(row_list)
+    return is_p0_payload(row)
 
 
 def prioritize_queue_candidates(
@@ -1034,6 +1030,8 @@ async def dispatch_from_queue_to_ies(
         if q_st in TERMINAL_QUEUE_STATUSES or q_st == QS_API_ERROR.lower():
             continue
         rec = _queue_row_to_dispatch_record(r, r_num)
+        if not rec.get("_is_p0"):
+            continue
         cur_open = _record_needs_curation(rec) and not _clean(rec["existing_curation_sheet"])
         cdp_open = _record_needs_company(rec) and not _clean(rec["existing_company_sheet"])
         if not (cur_open or cdp_open):
