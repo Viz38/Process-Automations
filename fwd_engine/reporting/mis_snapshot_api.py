@@ -466,6 +466,7 @@ def _normalize_record(
         "has_phone": has_phone,
         "has_min_cdp": has_min_cdp,
         "feed_name": feed_name,
+        "pub_st": pub_st,
         "is_published": is_published,
         "is_already_published": is_already_published,
         "is_redirected_new_domain": is_redirected_new_domain,
@@ -615,6 +616,16 @@ def compute_fwd_mis_snapshot(
             "no_company_name": 0,
         }
 
+    def _mk_other_fail():
+        return {
+            "total": 0,
+            "snoozed_fv_yes": 0,
+            "snoozed_fv_blank": 0,
+            "manual_team_hold": 0,
+            "blank_status_hold": 0,
+            "publish_api_error": 0,
+        }
+
     stuck_stats: Dict[str, Any] = {
         "total": 0,
         "all_stages": _mk_stuck(),
@@ -622,6 +633,7 @@ def compute_fwd_mis_snapshot(
         "feed_fail": _mk_stuck(),
         "industry_fail": _mk_stuck(),
         "sd_ld_fail": _mk_stuck(),
+        "other_fail": _mk_other_fail(),
     }
     published_breakdown: Dict[str, int] = {
         "total": 0, "type_a1": 0, "type_a2": 0, "type_b1": 0, "type_c": 0, "type_e": 0, "others": 0,
@@ -965,11 +977,29 @@ def compute_fwd_mis_snapshot(
                     combo_key = "cn_plus_req"
                 legacy_key = "single_or_optional"
             stuck_stats["total"] += 1
-            for _sk in (st_key, "all_stages"):
-                stuck_stats[_sk]["total"] += 1
-                stuck_stats[_sk][combo_key] += 1
-                if combo_key != "no_data":
-                    stuck_stats[_sk][legacy_key] += 1
+            # Keep CDP Failures strictly for rows actually missing publish CDP;
+            # curation-complete rows that passed CDP bar yet stayed unpublished go to other_fail.
+            if st_key == "cdp_fail" and combo_key == "cn_plus_req":
+                pub_u = str(r.get("pub_st") or "").strip().upper()
+                if pub_u.startswith("HTTP_") or pub_u in ("NOT_PUBLISHABLE", "FAILED", "ERROR", "INVALID_ID"):
+                    o_key = "publish_api_error"
+                elif r["is_sent_to_manual"]:
+                    o_key = "manual_team_hold"
+                elif pub_u == "SNOOZED":
+                    o_key = "snoozed_fv_yes" if r["feed_verif"].startswith("yes") else "snoozed_fv_blank"
+                else:
+                    o_key = "blank_status_hold"
+                stuck_stats["other_fail"]["total"] += 1
+                stuck_stats["other_fail"][o_key] += 1
+                stuck_stats["all_stages"]["total"] += 1
+                stuck_stats["all_stages"][combo_key] += 1
+                stuck_stats["all_stages"][legacy_key] += 1
+            else:
+                for _sk in (st_key, "all_stages"):
+                    stuck_stats[_sk]["total"] += 1
+                    stuck_stats[_sk][combo_key] += 1
+                    if combo_key != "no_data":
+                        stuck_stats[_sk][legacy_key] += 1
 
     if gemini_call_stats is None and base_dir:
         try:
