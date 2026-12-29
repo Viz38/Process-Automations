@@ -1,6 +1,14 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Remove Obsolete 'Source Mapping' Fallback and Delete Tab gid=1777618045
+Files changed:
+- `common/budget_allocator.py`
+Reason:
+Removed the `'Source Mapping'` fallback lookup in `load_payload_rows_for_sheet()` and deleted the obsolete `'Source Mapping'` tab (`gid=1777618045`) from `1cRk9AEzmRE36yIx0NU6mxFaHvcFg62HcRLrCjBevSYA`. Payloads load strictly from env `PAYLOAD_SHEET_ID` (`PAYLOAD_SHEET_GID` / `PAYLOAD_TAB_NAME`).
+Related tests:
+- `python3 -m py_compile common/budget_allocator.py` (PASS)
+
 ## [2026-12-29] Add Orphaned IE Assignment Reclamation and Post-Curation Movement Retry
 Files changed:
 - `common/ie_router.py`

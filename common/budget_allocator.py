@@ -166,8 +166,7 @@ def load_payload_rows_for_sheet(
     """
     Loads payload rows for the specified sheet.
     - When `PAYLOAD_SHEET_ID` is set in `.env`, reads from that sheet/tab
-      (`PAYLOAD_SHEET_GID` / `PAYLOAD_TAB_NAME`) and falls back to the local
-      `'Source Mapping'` tab if unavailable.
+      (`PAYLOAD_SHEET_GID` / `PAYLOAD_TAB_NAME`).
     - If Main Fleet (Sheets 1-4): reads from 'Production Budget Allocation' in Operations Dashboard.
     - If Testing / NIM Fleet (Sheet 1): reads from 'Test Fleet Budget Allocation' in Operations Dashboard.
     - Fallback: reads the sheet's local 'CF_IF Engine - Input Payload' tab if master is unavailable.
@@ -204,21 +203,7 @@ def load_payload_rows_for_sheet(
                 logger.info(f"[{sheet_name}] Loaded {len(transformed_rows)-2} payloads from '{tab_title}' ({env_payload_sid}).")
                 return transformed_rows, f"Env PAYLOAD_SHEET_ID ({env_payload_sid}) -> '{tab_title}'"
         except Exception as e:
-            logger.warning(f"[{sheet_name}] Failed to load payloads from env PAYLOAD_SHEET_ID={env_payload_sid} ({e}). Falling back to local 'Source Mapping'.")
-
-    # 0b. Dedicated single-sheet fallback: local 'Source Mapping' tab on SHEET1_ID
-    primary_sheet_id = os.getenv("SHEET1_ID", "").strip()
-    if primary_sheet_id and sheet_id == primary_sheet_id:
-        try:
-            logger.info(f"[{sheet_name}] Loading payloads from local 'Source Mapping' tab in {sheet_id}...")
-            sh = _open_sheet_with_primary_fallback(gc, sheet_id)
-            ws = sh.worksheet("Source Mapping")
-            transformed_rows = _transform_compact_payload_rows(ws.get_all_values())
-            if len(transformed_rows) >= 3:
-                logger.info(f"[{sheet_name}] Loaded {len(transformed_rows)-2} payloads from 'Source Mapping'.")
-                return transformed_rows, f"Local Sheet ({sheet_id}) -> 'Source Mapping'"
-        except Exception as e:
-            logger.warning(f"[{sheet_name}] Failed to load 'Source Mapping' from {sheet_id} ({e}).")
+            logger.warning(f"[{sheet_name}] Failed to load payloads from env PAYLOAD_SHEET_ID={env_payload_sid} ({e}).")
 
     fleet_cat, target_ws, resolved_num = resolve_fleet_and_sheet(sheet_id, sheet_num, sheet_name)
     fleet_label = "Main Fleet"
