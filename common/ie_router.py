@@ -133,6 +133,22 @@ def _extract_sheet_id(url: str) -> str:
     return m.group(1) if m else ""
 
 
+def _strip_publishing_funnel_prefix(raw: Any) -> str:
+    return re.sub(r"^publishing\s+funnel\s*:\s*", "", _clean(raw), flags=re.IGNORECASE).strip()
+
+
+def _parse_ist_timestamp(raw_ts: Any) -> Optional[datetime.datetime]:
+    s = _clean(raw_ts)
+    if not s:
+        return None
+    for fmt in ("%d/%b/%Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(s, fmt).replace(tzinfo=IST)
+        except ValueError:
+            continue
+    return None
+
+
 def _clean(val: Any) -> str:
     return str(val).strip() if val is not None else ""
 
@@ -1590,9 +1606,10 @@ async def sync_completed_ie_rows_to_main_sheet(
                         if _clean(m_row[17]) or _clean(m_row[18]):
                             try:
                                 fm = Return_Funnel_FeedWise(None)
+                                feed_lookup_key = _strip_publishing_funnel_prefix(m_row[18]) or _clean(m_row[17])
                                 matched_fm = _lookup_feed_mapping_row(
                                     _clean(m_row[15]),
-                                    _clean(m_row[18]) or _clean(m_row[17]),
+                                    feed_lookup_key,
                                     fm.get("FeedNumFunnelMap", {}),
                                     fm.get("FeedNameFunnelMap", {}),
                                 )
@@ -2364,8 +2381,378 @@ async def sync_ss_completed_and_publish(
     return published_count
 
 
+async def reclaim_orphaned_ie_assignments(
+    agc: Any,
+    main_sheet_id: str = "",
+    roster_sheet_id: str = "",
+    start_row: int = 3,
+    grace_minutes: int = 15,
+    max_movement_retries: int = 20,
+    allow_write_apis: bool = True,
+    dry_run: bool = False,
+    now_dt: Optional[datetime.datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Recover OR Console rows stranded by daily IE sheet clears or failed post-curation movements:
+    - Scans ALL Roster `OR Sheets` (Col O only; includes 'Out' and manager sheets), fail-closed
+      if any sheet fails to read so active assignments on unreadable sheets are never reclaimed.
+    - For blank-AJ rows with `AL == 'Assigned'` missing from every OR IE sheet (past `grace_minutes`):
+      * Missing curation data (`SD/LD/Industry/Feed`): clears `AM` (and `AN` if CDP incomplete), sets `AL='Yes'`.
+      * Curation data complete + movements complete + CDP incomplete: preserves `AM`, clears `AN`,
+        sets `AK='Company Data Points'`, `AL='Yes'`.
+      * Curation data complete + movements incomplete: preserves `AM` (never forces IE to redo curation),
+        clears `AN` only if CDP is incomplete and sets `AL='Yes'`.
+    - When `allow_write_apis=True` and `ENABLE_TRACXN_WRITE_APIS=true`, retries `CF->IF`, `IF->PF`,
+      and Hashtags (stripping `'Publishing Funnel : '` prefix on Feed Name) up to `max_movement_retries`
+      for `cur_data_complete and not movements_complete` rows (even if already `Done` on an IE sheet),
+      and runs CPT Publish/Ready-to-Pub when curation, movements, and CDP are all complete.
+    """
+    target_sheet_id = (main_sheet_id or os.getenv("SHEET1_ID", "").strip()).strip()
+    summary: Dict[str, Any] = {
+        "reclaimed": 0,
+        "skipped_unreadable": 0,
+        "movement_retry_needed": 0,
+        "movements_retried_ok": 0,
+        "published_or_ready": 0,
+        "failed_sheets": [],
+        "actions": [],
+    }
+    if not target_sheet_id:
+        return summary
+
+    now_ist = now_dt.astimezone(IST) if now_dt is not None else datetime.datetime.now(IST)
+    write_apis_enabled = bool(
+        allow_write_apis and os.getenv("ENABLE_TRACXN_WRITE_APIS", "false").lower() == "true"
+    )
+
+    async with _IE_DISPATCH_LOCK:
+        agc = await _ensure_agc(agc)
+        _, _, all_roster = await _load_roster_entries(
+            agc, roster_sheet_id=roster_sheet_id, include_out=True, require_capability=False
+        )
+        all_domains_in_ie: set = set()
+        failed_sids: set = set()
+        failed_names: set = set()
+        seen_sids: set = set()
+        sid_to_names: Dict[str, set] = {}
+        for entry in all_roster:
+            sid = _clean(entry.get("sheet_id"))
+            nm = _clean(entry.get("name")).lower()
+            if sid and nm:
+                sid_to_names.setdefault(sid, set()).add(nm)
+
+        for entry in all_roster:
+            sid = _clean(entry.get("sheet_id"))
+            if not sid or sid in seen_sids:
+                continue
+            seen_sids.add(sid)
+            try:
+                sh_ie = await _open_by_key_with_failover(agc, sid)
+                ws_ie = await sh_ie.worksheet(IE_CONSOLE_TAB_NAME)
+                ie_rows = await _ws_get_all_values(ws_ie)
+                for ir in ie_rows[2:]:
+                    dom = _clean(ir[1] if len(ir) > 1 else "").lower()
+                    if dom:
+                        all_domains_in_ie.add(dom)
+            except Exception as err:
+                failed_sids.add(sid)
+                failed_names.update(sid_to_names.get(sid, set()))
+                summary["failed_sheets"].append(sid)
+                logging.warning(f"IE Orphan Reclaim: Failed reading OR sheet {sid}: {err}")
+
+        sh_main = await _open_by_key_with_failover(agc, target_sheet_id)
+        ws_main = await sh_main.worksheet(MAIN_CONSOLE_TAB_NAME)
+        main_rows = await _ws_get_all_values(ws_main)
+
+        from common.cpt_extractor import compute_cdp_needs_manual, execute_cpt_write_api
+        from common.ss_handoff import is_feed_type_c, push_published_domains_to_ss
+
+        updates: List[Dict[str, Any]] = []
+        newly_published_records: List[Dict[str, str]] = []
+        movement_retries_done = 0
+        http_sess = None
+        if write_apis_enabled:
+            import aiohttp
+            http_sess = aiohttp.ClientSession()
+
+        try:
+            for r_idx, raw_row in enumerate(main_rows[max(start_row - 1, 0):], start=start_row):
+                m_row = (list(raw_row) + [""] * 41)[:41]
+                dom = _clean(m_row[1])
+                if not dom:
+                    continue
+                dkey = dom.lower()
+                pub_st = _clean(m_row[35])
+                if pub_st:
+                    continue
+                al_raw = _clean(m_row[37])
+                al_up = al_raw.upper()
+                if al_up not in ("ASSIGNED", "YES"):
+                    continue
+
+                pick_dt = _parse_ist_timestamp(m_row[4])
+                if pick_dt is not None and (now_ist - pick_dt).total_seconds() < grace_minutes * 60:
+                    continue
+
+                am_val = _clean(m_row[38])
+                an_val = _clean(m_row[39])
+                ak_val = _clean(m_row[36])
+                dom_in_any_ie = dkey in all_domains_in_ie
+
+                cur_data_complete = bool(
+                    _clean(m_row[12])
+                    and _clean(m_row[13])
+                    and (_clean(m_row[15]) or _clean(m_row[16]))
+                    and (_clean(m_row[18]) or _clean(m_row[19]))
+                )
+                x_done = _clean(m_row[23]).lower() in ("yes", "done")
+                y_done = _clean(m_row[24]).lower() in ("yes", "done")
+                z_str = _clean(m_row[25])
+                z_done = bool(z_str) and z_str.lower() not in ("no", "none", "failed")
+                aa_done = _clean(m_row[26]).lower() == "yes"
+                movements_complete = x_done and y_done and z_done and aa_done
+
+                merged_cdp = {
+                    "company_name": _clean(m_row[27]),
+                    "fy": _clean(m_row[28]),
+                    "logo": _clean(m_row[29]),
+                    "address": _clean(m_row[30]),
+                    "linkedin": _clean(m_row[31]),
+                    "social_media": _clean(m_row[32]),
+                    "email": _clean(m_row[33]),
+                    "phone": _clean(m_row[34]),
+                    "sd": _clean(m_row[12]),
+                    "ld": _clean(m_row[13]),
+                }
+                cdp_complete = not compute_cdp_needs_manual(
+                    merged_cdp, min_secondary=1 if an_val else 2
+                )
+
+                # Fail-closed guard before touching orphaned AL='Assigned' rows
+                if al_up == "ASSIGNED" and not dom_in_any_ie and failed_sids:
+                    am_low = am_val.lower()
+                    an_low = an_val.lower()
+                    hits_failed = any(
+                        fn and (fn in am_low or fn in an_low) for fn in failed_names
+                    )
+                    if hits_failed or not (am_val or an_val):
+                        summary["skipped_unreadable"] += 1
+                        continue
+
+                # Step A: Retry failed post-curation movements (even if already Done on IE sheet or AL='Yes' with AM set)
+                if cur_data_complete and not movements_complete:
+                    summary["movement_retry_needed"] += 1
+                    if (
+                        write_apis_enabled
+                        and http_sess is not None
+                        and not dry_run
+                        and movement_retries_done < max_movement_retries
+                        and _clean(m_row[2])
+                        and (_clean(m_row[16]) or _clean(m_row[15]))
+                    ):
+                        movement_retries_done += 1
+                        try:
+                            from common.industry_funnel_map import resolve_industry_funnel
+                            from common.pipeline_engine import (
+                                Return_Funnel_FeedWise,
+                                TRACXN_CLIENT,
+                                TRACXN_KEY_MANAGER,
+                                WriteAPI_Domain_Funnel_async,
+                                _is_virtual_domain_profile,
+                                _lookup_feed_mapping_row,
+                                sync_post_movement_hashtags_async,
+                            )
+
+                            ind_fid = _clean(m_row[16])
+                            if not ind_fid and _clean(m_row[15]):
+                                _, ind_fid = resolve_industry_funnel(_clean(m_row[15]))
+                                if ind_fid:
+                                    m_row[16] = ind_fid
+                                    updates.append({"range": f"Q{r_idx}", "values": [[ind_fid]]})
+
+                            pf_id = _clean(m_row[22])
+                            if _clean(m_row[17]) or _clean(m_row[18]):
+                                fm = Return_Funnel_FeedWise(None)
+                                feed_lookup_key = _strip_publishing_funnel_prefix(m_row[18]) or _clean(m_row[17])
+                                matched_fm = _lookup_feed_mapping_row(
+                                    _clean(m_row[15]),
+                                    feed_lookup_key,
+                                    fm.get("FeedNumFunnelMap", {}),
+                                    fm.get("FeedNameFunnelMap", {}),
+                                )
+                                if matched_fm:
+                                    if len(matched_fm) > 3 and matched_fm[3]:
+                                        canon_fid = str(matched_fm[3]).strip()
+                                        if canon_fid and _clean(m_row[19]) != canon_fid:
+                                            m_row[19] = canon_fid
+                                            updates.append({"range": f"T{r_idx}", "values": [[canon_fid]]})
+                                    if not pf_id and len(matched_fm) > 6 and matched_fm[6]:
+                                        m_row[21] = m_row[21] or str(matched_fm[5] or "").strip()
+                                        m_row[22] = str(matched_fm[6]).strip()
+                                        pf_id = m_row[22]
+                                        updates.append({"range": f"V{r_idx}:W{r_idx}", "values": [[m_row[21], m_row[22]]]})
+                            if not pf_id and _clean(m_row[21]):
+                                pf_name_r, pf_id_r = resolve_industry_funnel(_clean(m_row[21]))
+                                if pf_id_r:
+                                    m_row[21] = m_row[21] or pf_name_r
+                                    m_row[22] = pf_id_r
+                                    pf_id = pf_id_r
+                                    updates.append({"range": f"V{r_idx}:W{r_idx}", "values": [[m_row[21], m_row[22]]]})
+
+                            if ind_fid:
+                                tok = (
+                                    await TRACXN_CLIENT._acquire_token()
+                                    if TRACXN_CLIENT
+                                    else (await TRACXN_KEY_MANAGER.acquire() if hasattr(TRACXN_KEY_MANAGER, "acquire") else "")
+                                )
+                                cf_fid = (
+                                    getattr(TRACXN_CLIENT, "CENTRAL_FUNNEL_ID", "5dc559138787070a80be21ba")
+                                    if TRACXN_CLIENT
+                                    else "5dc559138787070a80be21ba"
+                                )
+                                prof_id = _clean(m_row[2])
+                                is_vd = await _is_virtual_domain_profile(dom, prof_id, session=http_sess, token=tok)
+                                if _clean(m_row[23]).lower() not in ("yes", "done"):
+                                    if is_vd:
+                                        m_row[23] = "Yes"
+                                    else:
+                                        cf_res = await WriteAPI_Domain_Funnel_async(
+                                            prof_id, cf_fid, "", "", ind_fid, "MOVED_OUT",
+                                            "IE Orphan Movement Retry", tok, session=http_sess,
+                                        )
+                                        m_row[23] = "Yes" if cf_res in ("TRUE", "DONE") else "No"
+                                if (
+                                    _clean(m_row[23]).lower() == "yes"
+                                    and _clean(m_row[19])
+                                    and TRACXN_CLIENT is not None
+                                    and hasattr(TRACXN_CLIENT, "associate_feed_to_company")
+                                ):
+                                    try:
+                                        await TRACXN_CLIENT.associate_feed_to_company(http_sess, prof_id, _clean(m_row[19]), token=tok)
+                                    except Exception as fa_err:
+                                        logging.warning(f"IE Orphan Reclaim: feed association error for {dom}: {fa_err}")
+                                if _clean(m_row[24]).lower() not in ("yes", "done") and pf_id:
+                                    if is_vd:
+                                        m_row[24] = "Yes"
+                                    else:
+                                        pf_res = await WriteAPI_Domain_Funnel_async(
+                                            prof_id, ind_fid, None, None, pf_id, "MOVED_OUT",
+                                            "IE Orphan Movement Retry", tok, session=http_sess, is_pf_move=True,
+                                        )
+                                        m_row[24] = "Yes" if pf_res in ("TRUE", "DONE") else "No"
+                                t_if, t_pf, t_disc, _ = await sync_post_movement_hashtags_async(
+                                    dom,
+                                    "DONE" if _clean(m_row[23]).lower() == "yes" else _clean(m_row[23]),
+                                    "DONE" if _clean(m_row[24]).lower() == "yes" else _clean(m_row[24]),
+                                    "", "", _clean(m_row[25]),
+                                    industry_funnel_id=ind_fid,
+                                    output_data_if=_clean(m_row[15]),
+                                    token=tok,
+                                    session=http_sess,
+                                    is_moved=(_clean(m_row[23]).lower() == "yes" or _clean(m_row[24]).lower() == "yes"),
+                                    domain_profile_id=prof_id,
+                                )
+                                tags_str = ", ".join(t for t in (t_if, t_pf, t_disc) if t and t.upper() != "FAILED") or _clean(m_row[25])
+                                m_row[25] = tags_str
+                                eligible_now = (
+                                    _clean(m_row[23]).lower() == "yes"
+                                    and _clean(m_row[24]).lower() == "yes"
+                                    and bool(_clean(m_row[25]))
+                                    and bool(pf_id)
+                                )
+                                m_row[26] = "Yes" if eligible_now else "No"
+                                updates.append({"range": f"X{r_idx}:AA{r_idx}", "values": [[m_row[23], m_row[24], m_row[25], m_row[26]]]})
+                                movements_complete = eligible_now
+                                if movements_complete:
+                                    summary["movements_retried_ok"] += 1
+                        except Exception as mv_err:
+                            logging.warning(f"IE Orphan Reclaim: movement retry error for {dom} (row {r_idx}): {mv_err}")
+
+                # Step B: If curation, movements, and CDP are ALL complete, publish / mark Ready to Pub directly
+                if cur_data_complete and movements_complete and cdp_complete:
+                    if write_apis_enabled and http_sess is not None and not dry_run and _clean(m_row[2]):
+                        try:
+                            is_tc = is_feed_type_c(_clean(m_row[19]), _clean(m_row[18]))
+                            tags_list = [t.strip() for t in _clean(m_row[25]).split(",") if t.strip()]
+                            cpt_out = await execute_cpt_write_api(
+                                session=http_sess,
+                                domain=dom,
+                                domain_profile_id=_clean(m_row[2]),
+                                cdp_data=merged_cdp,
+                                publish_eligible=is_tc,
+                                hashtags=tags_list or None,
+                            )
+                            cpt_st = str(cpt_out.get("status") or "")
+                            if cpt_out.get("ok") and cpt_st in ("UPDATED", "PUBLISHED", "ALREADY_PUBLISHED"):
+                                aj_new = (
+                                    "ALREADY_PUBLISHED"
+                                    if cpt_st == "ALREADY_PUBLISHED"
+                                    else ("Published" if is_tc else "Ready to Pub")
+                                )
+                                updates.append({"range": f"AJ{r_idx}", "values": [[aj_new]]})
+                                if aj_new in ("Published", "ALREADY_PUBLISHED") and not _clean(m_row[5]):
+                                    updates.append({"range": f"F{r_idx}", "values": [[get_ist_now_str()]]})
+                                summary["published_or_ready"] += 1
+                                newly_published_records.append({
+                                    "ticket_id": _clean(m_row[0]),
+                                    "domain": dom,
+                                    "domain_profile_id": _clean(m_row[2]),
+                                    "sd": _clean(m_row[12]),
+                                    "ld": _clean(m_row[13]),
+                                    "feed": _clean(m_row[18]),
+                                    "feed_id": _clean(m_row[19]),
+                                })
+                                summary["actions"].append((r_idx, dom, f"COMPLETE->{aj_new}"))
+                                continue
+                        except Exception as cpt_err:
+                            logging.warning(f"IE Orphan Reclaim: CPT write error for {dom} (row {r_idx}): {cpt_err}")
+                    continue
+
+                # Step C: Reclaim true orphaned AL='Assigned' rows missing from every OR IE sheet
+                if al_up != "ASSIGNED" or dom_in_any_ie:
+                    continue
+
+                if not cur_data_complete:
+                    new_am = ""
+                    new_an = "" if not cdp_complete else an_val
+                    new_ak = "Both" if not cdp_complete else "Curation"
+                    new_al = "Yes"
+                elif movements_complete and not cdp_complete:
+                    new_am = am_val
+                    new_an = ""
+                    new_ak = "Company Data Points"
+                    new_al = "Yes"
+                elif not cdp_complete:
+                    # Curation data complete, movements pending: keep AM (never redo curation) & free AN for CDP
+                    new_am = am_val
+                    new_an = ""
+                    new_ak = ak_val or "Curation"
+                    new_al = "Yes"
+                else:
+                    # Curation + CDP complete, only movements pending: leave AM/AN untouched for movement retry
+                    continue
+
+                if (new_ak, new_al, new_am, new_an) != (ak_val, al_raw, am_val, an_val):
+                    updates.append({"range": f"AK{r_idx}:AN{r_idx}", "values": [[new_ak, new_al, new_am, new_an]]})
+                    summary["reclaimed"] += 1
+                    summary["actions"].append((r_idx, dom, f"{ak_val}|{al_raw}|{am_val}|{an_val} -> {new_ak}|{new_al}|{new_am}|{new_an}"))
+        finally:
+            if http_sess is not None:
+                await http_sess.close()
+
+        if updates and not dry_run:
+            await _safe_ws_batch_update(ws_main, updates, value_input_option="USER_ENTERED")
+        if newly_published_records and not dry_run:
+            try:
+                await push_published_domains_to_ss(newly_published_records, agc=agc)
+            except Exception as ss_err:
+                logging.warning(f"IE Orphan Reclaim: SS handoff push error: {ss_err}")
+
+    return summary
+
+
 async def run_ie_clear_time_monitor(agc: Any, interval_seconds: int = 300) -> None:
-    """Every 5 minutes (300s), sync completed IE rows, dispatch pending rows, and publish SS-Done domains."""
+    """Every 5 minutes (300s), sync completed IE rows, reclaim orphans, dispatch pending rows, and publish SS-Done domains."""
     while True:
         try:
             paused = await should_pause_ie_monitor_for_midnight_reset(agc)
@@ -2380,6 +2767,18 @@ async def run_ie_clear_time_monitor(agc: Any, interval_seconds: int = 300) -> No
                     logging.info(f"IE Clear Time Monitor: Stamped Col F (IST) for {cleared} completed/escalated/rejected rows.")
             except Exception as err:
                 logging.error(f"IE Clear Time Monitor error: {err}")
+            try:
+                rec_res = await reclaim_orphaned_ie_assignments(agc)
+                if rec_res.get("reclaimed") or rec_res.get("movements_retried_ok") or rec_res.get("published_or_ready"):
+                    logging.info(
+                        "IE Orphan Reclaim Monitor: reclaimed=%s movements_retried_ok=%s published_or_ready=%s skipped_unreadable=%s",
+                        rec_res.get("reclaimed", 0),
+                        rec_res.get("movements_retried_ok", 0),
+                        rec_res.get("published_or_ready", 0),
+                        rec_res.get("skipped_unreadable", 0),
+                    )
+            except Exception as rerr:
+                logging.error(f"IE Orphan Reclaim Monitor error: {rerr}")
         try:
             ss_pub = await sync_ss_completed_and_publish(agc)
             if ss_pub:

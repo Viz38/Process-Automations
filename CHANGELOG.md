@@ -1,6 +1,20 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Add Orphaned IE Assignment Reclamation and Post-Curation Movement Retry
+Files changed:
+- `common/ie_router.py`
+- `Temp_Test/test_ie_orphan_reclaim.py` (local test; gitignored under `Temp_Test/`)
+- `Temp_Test/reclaim_orphans_once.py` (local one-time recovery script; gitignored under `Temp_Test/`)
+Reason:
+1. Daily midnight clears of IE sheets left non-terminal `Col AL = "Assigned"` rows stranded forever in OR Console because `dispatch_pending_ie_from_main_sheet()` only dispatches `Col AL == "Yes"`.
+2. Added `reclaim_orphaned_ie_assignments()` (fail-closed across ALL Roster `OR Sheets` Col O only; respects `grace_minutes`, active rows, terminal/error `Col AJ` statuses, and per-leg ownership so completed `AM` curation history is never wiped).
+3. Added bounded post-curation movement retry (`CF->IF`, feed association, `IF->PF`, hashtags) and `"Publishing Funnel : "` prefix stripping (`_strip_publishing_funnel_prefix()`) in both `sync_completed_ie_rows_to_main_sheet()` and `reclaim_orphaned_ie_assignments()` so rows with curation data complete and `X/Y/Z` failed no longer dead-end.
+4. Wired `reclaim_orphaned_ie_assignments()` into `run_ie_clear_time_monitor()` between `sync_ie_clear_times()` and `dispatch_pending_ie_from_main_sheet()`.
+Related tests:
+- `python3 -m py_compile common/ie_router.py Temp_Test/test_ie_orphan_reclaim.py` (PASS)
+- `python3 -m unittest Temp_Test/test_ie_orphan_reclaim.py Temp_Test/test_ie_router_escalations.py Temp_Test/test_ie_safe_batch_update.py Temp_Test/test_ie_cell_fill_marker.py Temp_Test/test_feed_retry_and_cleanup.py -v` (30/30 PASS)
+
 ## [2026-12-28] Enforce CDP Source-of-Truth Priority (LinkedIn > Downloaded > Website > DDGS > Serper > 3rd Party)
 Files changed:
 - `common/cpt_extractor.py`
