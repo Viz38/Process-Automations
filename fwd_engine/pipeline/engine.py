@@ -4201,7 +4201,7 @@ async def _handle_redirection_with_create(
     row_data[0] = new_dom
     row_data[1] = "CENTRAL FUNNEL"
     row_data[2] = cf_fid
-    row_data[7] = "REDICRECTED_NEW_DOMAIN"
+    row_data[7] = "REDIRECTED_NEW_DOMAIN"
     row_data[10] = new_dp_id
     input_17 = list(row_data[:17])
     if write_to_sheet:

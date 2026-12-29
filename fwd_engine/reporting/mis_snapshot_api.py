@@ -49,6 +49,7 @@ from fwd_engine.core.schema_constants import (
     COL_LINKEDIN,
     COL_LOGO,
     COL_MANUAL_WORK,
+    COL_PAYLOAD,
     COL_PHONE,
     COL_PUBLISHED_STATUS,
     COL_RAW_DATA,
@@ -65,6 +66,8 @@ logger = logging.getLogger("MisSnapshotAPI")
 
 MIS_SCHEMA_VERSION = "v1"
 _IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+# Include legacy typo spelling ("REDICRECTED_NEW_DOMAIN") for backward compatibility with older runs
+REDIRECTED_NEW_DOMAIN_MARKERS: Tuple[str, ...] = ("REDIRECTED_NEW_DOMAIN", "REDICRECTED_NEW_DOMAIN")
 
 # Exact 75 canonical keys matching PROCESSING_V3_KEYS in Central MIS mis_data_sync.js
 MIS_METRIC_KEYS: Tuple[str, ...] = (
@@ -197,6 +200,8 @@ def _normalize_record(
     phone_raw = _s(row, COL_PHONE) if _valid_cdp(_s(row, COL_PHONE)) else ""
 
     pub_st = _s(row, COL_PUBLISHED_STATUS).upper()
+    payload_marker = _s(row, COL_PAYLOAD).upper()
+    is_redirected_new_domain = payload_marker in REDIRECTED_NEW_DOMAIN_MARKERS
     cur_type = _parse_curation_bucket(_s(row, COL_CURATION_TYPE))
     manual_work = _s(row, COL_MANUAL_WORK)
     curation_sheet = _s(row, COL_CURATION_SHEET)
@@ -395,11 +400,11 @@ def _normalize_record(
         or is_manual_done
         or cf_st in _DONE_MOVES
     )
-    # Option A: Total Domains Processed = Scraping Rejections + Scraped with NIM/post-scraping attempt
-    # Guarantees 0 <= Rejected <= Processed <= Picked and 0 <= Published <= Processed <= Picked
+    # Guarantee 0 <= Rejected <= Processed <= Picked and exact Processed - Rejected == Sent forward
     is_completed = bool(
         is_scraping_rejected
         or is_published
+        or bucket == "accepted"
         or (has_scraped and has_post_scrape_attempt)
     )
 
@@ -463,6 +468,7 @@ def _normalize_record(
         "feed_name": feed_name,
         "is_published": is_published,
         "is_already_published": is_already_published,
+        "is_redirected_new_domain": is_redirected_new_domain,
         "is_irrelevant": is_irrelevant,
         "is_not_publishable": is_not_publishable,
         "is_curation_rejected": is_curation_rejected,
@@ -501,6 +507,44 @@ def _progress_score(rec: Dict[str, Any]) -> int:
     elif rec["bucket"] != "pending":
         sc += 2
     return sc
+
+
+def _load_specific_feed_prompts_set(base_dir: str = "") -> set:
+    """Load SS-team custom Feed Check feed names from daily prompt_store CSV (with .run_cache.json fallback)."""
+    out = set()
+    try:
+        import csv as _csv
+        from fwd_engine.ai.prompt_store import get_prompts_csv_path
+
+        p_csv = get_prompts_csv_path()
+        if p_csv and os.path.exists(p_csv):
+            with open(p_csv, "r", encoding="utf-8", newline="") as _cf:
+                for row in _csv.DictReader(_cf):
+                    if str(row.get("tab") or "").strip().lower() != "feed check - prompts":
+                        continue
+                    p_txt = str(row.get("prompt") or "").strip()
+                    fname = str(row.get("industry") or row.get("process_step") or "").strip().lower()
+                    if fname and p_txt:
+                        out.add(fname)
+            if out:
+                return out
+    except Exception:
+        pass
+    for cand in (
+        os.path.join(base_dir, ".run_cache.json") if base_dir else "",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), ".run_cache.json"),
+    ):
+        if cand and os.path.exists(cand):
+            try:
+                with open(cand, "r", encoding="utf-8") as _rcf:
+                    _rc = json.load(_rcf)
+                _fmap = ((_rc.get("centralised_prompts") or {}).get("feed_check_prompts_by_feed") or {})
+                out = {str(k).strip().lower() for k, v in _fmap.items() if v}
+                if out:
+                    return out
+            except Exception:
+                continue
+    return out
 
 
 def compute_fwd_mis_snapshot(
@@ -555,10 +599,25 @@ def compute_fwd_mis_snapshot(
         return payload_stats[name]
 
     def _mk_stuck():
-        return {"total": 0, "no_data": 0, "single_or_optional": 0, "no_company_name": 0}
+        return {
+            "total": 0,
+            "no_data": 0,
+            "opt_only_no_cn": 0,
+            "single_req_no_cn": 0,
+            "single_req_opt_no_cn": 0,
+            "multi_req_no_cn": 0,
+            "multi_req_opt_no_cn": 0,
+            "cn_only": 0,
+            "cn_opt": 0,
+            "cn_plus_req": 0,
+            # Legacy rollups retained for backward compatibility
+            "single_or_optional": 0,
+            "no_company_name": 0,
+        }
 
     stuck_stats: Dict[str, Any] = {
         "total": 0,
+        "all_stages": _mk_stuck(),
         "cdp_fail": _mk_stuck(),
         "feed_fail": _mk_stuck(),
         "industry_fail": _mk_stuck(),
@@ -582,18 +641,10 @@ def compute_fwd_mis_snapshot(
         "phone": {"pending": 0, "no_data_found": 0},
     }
     feed_stats_map: Dict[str, Dict[str, Any]] = {}
-    specific_prompts_set = set()
-    try:
-        rc_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".run_cache.json")
-        if os.path.exists(rc_path):
-            with open(rc_path, "r", encoding="utf-8") as _rcf:
-                _rc = json.load(_rcf)
-            _fmap = ((_rc.get("centralised_prompts") or {}).get("feed_check_prompts_by_feed") or {})
-            specific_prompts_set = {str(k).strip().lower() for k, v in _fmap.items() if v}
-    except Exception:
-        specific_prompts_set = set()
+    specific_prompts_set = _load_specific_feed_prompts_set(base_dir)
 
     is_or_stream = engine_name.upper() == "OR"
+    redir_unpub_primary_created = 0
     # Section 1 (Overall Processing) scraping-stage rejection buckets ONLY
     reject_buckets = (
         "not_working", "unable_to_scrape", "low_content", "parked", "redirecting",
@@ -606,6 +657,8 @@ def compute_fwd_mis_snapshot(
             continue
 
         m["fetched"] += 1
+        if r.get("is_redirected_new_domain"):
+            redir_unpub_primary_created += 1
         m["tc_pages_scraped"] += r["tc_pages_ok"]
         m["waterfall_scraped"] += r["wf_hit"]
         if r["is_completed"]:
@@ -873,7 +926,7 @@ def compute_fwd_mis_snapshot(
                 m["sent_to_manual"] += 1
             else:
                 m["not_published"] += 1
-            # Mutually exclusive 4x3 Stuck Domains matrix
+            # Mutually exclusive 4x9 Stuck Domains matrix (Required non-CN = {FY, Logo, HQ, LinkedIn}; Optional = {Other SM, Email, Phone})
             if not r["has_sd_ld"]:
                 st_key = "sd_ld_fail"
             elif not r["has_if"]:
@@ -882,16 +935,41 @@ def compute_fwd_mis_snapshot(
                 st_key = "feed_fail"
             else:
                 st_key = "cdp_fail"
-            any_dp = hn or hf or hh or hl or r["has_li"] or r["has_other_sm"] or r["has_email"] or r["has_phone"]
-            if not any_dp:
-                cdp_def = "no_data"
-            elif not hn:
-                cdp_def = "no_company_name"
+            req_cnt = int(bool(hf)) + int(bool(hl)) + int(bool(hh)) + int(bool(r["has_li"]))
+            has_opt = bool(r["has_other_sm"] or r["has_email"] or r["has_phone"])
+            if not hn:
+                if req_cnt == 0 and not has_opt:
+                    combo_key = "no_data"
+                    legacy_key = "no_data"
+                elif req_cnt == 0:
+                    combo_key = "opt_only_no_cn"
+                    legacy_key = "no_company_name"
+                elif req_cnt == 1 and not has_opt:
+                    combo_key = "single_req_no_cn"
+                    legacy_key = "no_company_name"
+                elif req_cnt == 1:
+                    combo_key = "single_req_opt_no_cn"
+                    legacy_key = "no_company_name"
+                elif not has_opt:
+                    combo_key = "multi_req_no_cn"
+                    legacy_key = "no_company_name"
+                else:
+                    combo_key = "multi_req_opt_no_cn"
+                    legacy_key = "no_company_name"
             else:
-                cdp_def = "single_or_optional"
+                if req_cnt == 0 and not has_opt:
+                    combo_key = "cn_only"
+                elif req_cnt == 0:
+                    combo_key = "cn_opt"
+                else:
+                    combo_key = "cn_plus_req"
+                legacy_key = "single_or_optional"
             stuck_stats["total"] += 1
-            stuck_stats[st_key]["total"] += 1
-            stuck_stats[st_key][cdp_def] += 1
+            for _sk in (st_key, "all_stages"):
+                stuck_stats[_sk]["total"] += 1
+                stuck_stats[_sk][combo_key] += 1
+                if combo_key != "no_data":
+                    stuck_stats[_sk][legacy_key] += 1
 
     if gemini_call_stats is None and base_dir:
         try:
@@ -958,6 +1036,9 @@ def compute_fwd_mis_snapshot(
         "manual_field_stats": manual_field_stats,
         "data_points": {"auto_dp": auto_dp},
         "payload_stats": payload_stats,
+        "redirecting_stats": {
+            "unpublished_primary_created": int(redir_unpub_primary_created),
+        },
     }
 
 
