@@ -2050,14 +2050,14 @@ async def run_ie_clear_time_monitor(
             if paused:
                 logging.info("IE Monitor: Paused during midnight reset window awaiting IE - Assignment History completion.")
             else:
+                agc = await _ensure_agc(agc)
                 cycle_ctx = IECycleContext()
                 queue_sid = get_pending_manual_sheet_id()
                 queue_sh = None
                 queue_ws = None
                 if queue_sid:
                     try:
-                        agc_client = await _ensure_agc(agc)
-                        queue_sh, queue_ws, _ = await cycle_ctx.get_worksheet_and_rows(agc_client, queue_sid, QUEUE_TAB_NAME)
+                        queue_sh, queue_ws, _ = await cycle_ctx.get_worksheet_and_rows(agc, queue_sid, QUEUE_TAB_NAME)
                     except Exception as q_open_err:
                         logging.error(f"Manual Queue: Could not open {queue_sid}: {q_open_err}")
 

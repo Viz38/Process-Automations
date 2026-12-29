@@ -379,8 +379,9 @@ async def enqueue_from_ops_rows(
     """
     if not items:
         return {"enqueued": 0, "deduped": 0, "upgraded_p0": 0}
+    from fwd_engine.enrichment.ie_router import _ws_get_all_values
     ts = now_ist or _format_ist_ts()
-    existing_rows = await queue_ws.get_all_values()
+    existing_rows = await _ws_get_all_values(queue_ws)
     index_by_key: Dict[Tuple[str, str], Tuple[int, List[str]]] = {}
     for r_num, raw in enumerate(existing_rows[2:], start=3):
         r = _pad_queue_row(raw)
@@ -611,8 +612,9 @@ async def sync_completed_ie_rows_to_queue(
     from fwd_engine.enrichment.ss_handoff import push_published_domains_to_ss
     import aiohttp
 
+    from fwd_engine.enrichment.ie_router import _ws_get_all_values
     write_apis_enabled = os.getenv("ENABLE_TRACXN_WRITE_APIS", "false").lower() == "true"
-    q_rows = await queue_ws.get_all_values()
+    q_rows = await _ws_get_all_values(queue_ws)
     raw_updates: List[Dict[str, Any]] = []
     newly_published_records: List[Dict[str, str]] = []
     published_q_rnums: List[int] = []
@@ -878,9 +880,9 @@ async def sync_rejected_ie_rows_to_queue(
     main_sheet_id: str = "",
 ) -> int:
     """Persist Manager Rejections on the queue sheet & mirror best-effort to FWD-1..4."""
-    from fwd_engine.enrichment.ie_router import _sync_rejected_ie_rows_to_main_sheet
+    from fwd_engine.enrichment.ie_router import _sync_rejected_ie_rows_to_main_sheet, _ws_get_all_values
     cnt = await _sync_rejected_ie_rows_to_main_sheet(agc, rejected_items, now_ist, main_sheet_id=main_sheet_id)
-    q_rows = await queue_ws.get_all_values()
+    q_rows = await _ws_get_all_values(queue_ws)
     raw_ups: List[Dict[str, Any]] = []
     for item in rejected_items or []:
         dom = _ie_val(item, IE_IDX_DOMAIN).lower()
@@ -906,7 +908,8 @@ async def record_escalations_on_queue(
     """Persist `(domain, dp_id, mgr_name, mgr_link, comment)` escalations on the queue sheet."""
     if not escalations:
         return 0
-    q_rows = await queue_ws.get_all_values()
+    from fwd_engine.enrichment.ie_router import _ws_get_all_values
+    q_rows = await _ws_get_all_values(queue_ws)
     raw_ups: List[Dict[str, Any]] = []
     formula_ups: List[Dict[str, Any]] = []
     updated = 0
@@ -980,11 +983,12 @@ async def dispatch_from_queue_to_ies(
         IE_ROSTER_SHEET_ID,
         _record_needs_company,
         _record_needs_curation,
+        _ws_get_all_values,
         dispatch_manual_curation_batches,
     )
-    q_rows = await queue_ws.get_all_values()
+    q_rows = await _ws_get_all_values(queue_ws)
     await close_stale_queue_rows(queue_ws, q_rows)
-    q_rows = await queue_ws.get_all_values()
+    q_rows = await _ws_get_all_values(queue_ws)
 
     candidates: List[Dict[str, Any]] = []
     rec_by_dom: Dict[str, Dict[str, Any]] = {}
@@ -1166,8 +1170,9 @@ async def archive_terminal_queue_rows(
     monthly Shared Drive archive workbook and delete them from `Sheet1` ONLY after
     verified `written_count == len(terminal_rows)` (fail-closed data-loss guard).
     """
+    from fwd_engine.enrichment.ie_router import _ws_get_all_values
     eff_month = month_key or _now_ist_dt().strftime("%Y-%m")
-    all_rows = await queue_ws.get_all_values()
+    all_rows = await _ws_get_all_values(queue_ws)
     terminal_indices: List[int] = []
     terminal_payload: List[List[str]] = []
     for idx, raw in enumerate(all_rows[2:], start=2):
