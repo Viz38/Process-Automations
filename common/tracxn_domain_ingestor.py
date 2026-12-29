@@ -635,6 +635,7 @@ class TracxnDomainIngestor:
         ts1_row_map: Dict[str, int] = dict(getattr(self, "_last_ts1_missing_dp_rows", {}) or {})
         ts1_updates: List[Dict[str, Any]] = []
         resolved_rows: List[Tuple[str, str, str, str]] = []
+        parent_exists_rows: List[Tuple[str, str, str, str, str]] = []
 
         for ticket_id, dom, pid, platform_link in extra_rows:
             if str(pid or "").strip():
@@ -646,7 +647,10 @@ class TracxnDomainIngestor:
             new_dp = str(info.get("domain_profile_id") or "").strip()
 
             if st == "parent_domain_exists":
-                logger.info(f"[{s_name}] Skipping TS1 subdomain '{dom}' ({ALREADY_PUBLISHED_SINGLE_DOT}: {info.get('parent_domain')}).")
+                parent_dom = str(info.get("parent_domain") or "").strip()
+                parent_link = f"https://platform.tracxn.com/e/company/companyprofile/{new_dp}/" if new_dp else ""
+                parent_exists_rows.append((ticket_id, dom, new_dp, parent_link, parent_dom))
+                logger.info(f"[{s_name}] Marking TS1 subdomain '{dom}' as ALREADY_PUBLISHED ({ALREADY_PUBLISHED_SINGLE_DOT}: {parent_dom}).")
                 continue
             if not new_dp:
                 logger.warning(f"[{s_name}] Could not resolve/create Tracxn ID for TS1 domain '{dom}' ({st}: {info.get('error_message')}).")
@@ -678,6 +682,7 @@ class TracxnDomainIngestor:
             except Exception as ts1_err:
                 logger.warning(f"[{s_name}] Failed writing created DP IDs back to TS1: {ts1_err}")
 
+        self._last_parent_exists_rows = parent_exists_rows
         return resolved_rows
 
     def ingest_domains_for_sheet(
@@ -1057,6 +1062,22 @@ class TracxnDomainIngestor:
                 row_41[2] = profile_id
                 row_41[3] = platform_link
                 row_41[4] = added_time_str
+                row_41[40] = ticket_source_map.get(dom) or default_ts1_url
+                new_rows_57.append(row_41)
+                extra_added += 1
+            for ticket_id, dom, parent_dp, parent_link, parent_dom in getattr(self, "_last_parent_exists_rows", []) or []:
+                if dom in domain_seen:
+                    continue
+                domain_seen.add(dom)
+                row_41 = [""] * 41
+                row_41[0] = ticket_id
+                row_41[1] = dom
+                row_41[2] = parent_dp
+                row_41[3] = parent_link
+                row_41[4] = added_time_str
+                row_41[5] = added_time_str
+                row_41[11] = f"Already Published (single dot): {parent_dom}" if parent_dom else "Already Published (single dot)"
+                row_41[35] = "ALREADY_PUBLISHED"
                 row_41[40] = ticket_source_map.get(dom) or default_ts1_url
                 new_rows_57.append(row_41)
                 extra_added += 1

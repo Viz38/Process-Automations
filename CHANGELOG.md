@@ -1,6 +1,14 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Add Skipped Double-Dot Subdomains to OR Console as ALREADY_PUBLISHED
+Files changed:
+- `common/tracxn_domain_ingestor.py`
+Reason:
+Instead of silently dropping double-dot subdomains whose parent root domain already exists on Tracxn (`status == "parent_domain_exists"`), append them to OR Console (`Col A..AO`) and immediately stamp `Col AJ = "ALREADY_PUBLISHED"`, `Col E/F = added_time_str`, and `Col L = "Already Published (single dot): <parent>"` for full visibility and deduplication.
+Related tests:
+- `python3 -m py_compile common/tracxn_domain_ingestor.py` (PASS)
+
 ## [2026-12-29] Remove Obsolete 'Source Mapping' Fallback and Delete Tab gid=1777618045
 Files changed:
 - `common/budget_allocator.py`
