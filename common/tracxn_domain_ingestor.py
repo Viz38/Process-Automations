@@ -655,8 +655,8 @@ class TracxnDomainIngestor:
             if not new_dp:
                 err_msg = str(info.get("error_message") or "").strip()
                 reason = f"{st}: {err_msg}".strip(": ") if (st or err_msg) else "Unresolved Tracxn Domain Profile ID"
-                parent_exists_rows.append((ticket_id, dom, "", "", "Rejected", reason[:240]))
-                logger.warning(f"[{s_name}] Marking TS1 domain '{dom}' as Rejected on Console ({reason}).")
+                parent_exists_rows.append((ticket_id, dom, "", "", "Invalid URL", reason[:240]))
+                logger.warning(f"[{s_name}] Marking TS1 domain '{dom}' as Invalid URL on Console ({reason}).")
                 continue
 
             new_link = f"https://platform.tracxn.com/e/company/companyprofile/{new_dp}/"

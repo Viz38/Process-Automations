@@ -1,6 +1,14 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Mark Unresolved/Invalid DB Sheet Domains as 'Invalid URL'
+Files changed:
+- `common/tracxn_domain_ingestor.py`
+Reason:
+Changed `Col AJ` status for unresolved/failed Tracxn DP-creation DB sheet rows (`not new_dp`) from `"Rejected"` to `"Invalid URL"`.
+Related tests:
+- `python3 -m py_compile common/tracxn_domain_ingestor.py` (PASS)
+
 ## [2026-12-29] Bring All Dropped DB Sheet Domains to OR Console with Appropriate Status
 Files changed:
 - `common/tracxn_domain_ingestor.py`
