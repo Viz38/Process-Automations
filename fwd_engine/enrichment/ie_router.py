@@ -27,6 +27,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Seq
 
 from fwd_engine.core.schema_constants import (
     COL_ENGINE_CLEARED_TIME,
+    COL_ERROR_REASON,
     IE_CONSOLE_HEADERS,
     IE_IDX_ADDRESS,
     IE_IDX_ASSIGNED_TIME,
@@ -2055,7 +2056,8 @@ async def run_ie_clear_time_monitor(
                 queue_ws = None
                 if queue_sid:
                     try:
-                        queue_sh, queue_ws, _ = await cycle_ctx.get_worksheet_and_rows(agc, queue_sid, QUEUE_TAB_NAME)
+                        agc_client = await _ensure_agc(agc)
+                        queue_sh, queue_ws, _ = await cycle_ctx.get_worksheet_and_rows(agc_client, queue_sid, QUEUE_TAB_NAME)
                     except Exception as q_open_err:
                         logging.error(f"Manual Queue: Could not open {queue_sid}: {q_open_err}")
 
