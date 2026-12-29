@@ -133,6 +133,7 @@ from fwd_engine.core.schema_constants import (
     PQ_SHIFT_FROM_TC,
     PQ_TOTAL_SCHEMA_COLUMNS,
     append_rows_anchored,
+    build_ie_added_fill_requests,
     col_letter,
     is_p0_payload,
 )
@@ -371,6 +372,7 @@ async def enqueue_from_ops_rows(
     items: Sequence[Tuple[str, int, Sequence[Any]]],
     *,
     now_ist: str = "",
+    queue_sh: Any = None,
 ) -> Dict[str, int]:
     """
     Append deduplicated rows (`(source_sheet, main_row_num, ops_row)`) into the
@@ -420,6 +422,22 @@ async def enqueue_from_ops_rows(
         await queue_ws.batch_update(p0_upgrades, value_input_option="RAW")
     if to_append:
         await append_rows_anchored(queue_ws, to_append, table_range="A1:BU2", value_input_option="RAW")
+        # Clear header fill & bold inherited from Row 2 during INSERT_ROWS append
+        sh_target = queue_sh or getattr(queue_ws, "spreadsheet", None)
+        if sh_target is not None:
+            try:
+                from fwd_engine.enrichment.ie_router import _book_batch_update
+                start_idx = max(2, len(existing_rows))
+                reqs = build_ie_added_fill_requests(
+                    getattr(queue_ws, "id", 0) or 0,
+                    start_idx,
+                    start_idx + len(to_append),
+                    col_count=PQ_TOTAL_SCHEMA_COLUMNS,
+                )
+                if reqs:
+                    await _book_batch_update(sh_target, {"requests": reqs})
+            except Exception as fmt_err:
+                logger.warning(f"Manual Queue Enqueue: Could not clear appended row formatting: {fmt_err}")
 
     return {"enqueued": len(to_append), "deduped": deduped, "upgraded_p0": upgraded_p0}
 
@@ -939,6 +957,7 @@ async def enqueue_all_main_sheets_to_queue(
     main_sheet_id: str = "",
     start_row: int = 3,
     cycle_ctx: Any = None,
+    queue_sh: Any = None,
 ) -> Dict[str, int]:
     """Scan FWD-1..4 for eligible manual rows and enqueue them into the cumulative queue."""
     from fwd_engine.enrichment.ie_router import (
@@ -964,7 +983,7 @@ async def enqueue_all_main_sheets_to_queue(
         for idx, row in enumerate(all_rows[max(start_row - 1, 0):], start=start_row):
             if _is_ops_row_eligible_for_queue(row):
                 items.append((label, idx, row))
-    return await enqueue_from_ops_rows(queue_ws, items)
+    return await enqueue_from_ops_rows(queue_ws, items, queue_sh=queue_sh)
 
 
 async def dispatch_from_queue_to_ies(

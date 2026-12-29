@@ -2074,7 +2074,7 @@ async def run_ie_clear_time_monitor(
                     except Exception as ss_err:
                         logging.warning(f"IE Queue Monitor SS sweep warning: {ss_err}")
                     try:
-                        enq = await enqueue_all_main_sheets_to_queue(agc, queue_ws, cycle_ctx=cycle_ctx)
+                        enq = await enqueue_all_main_sheets_to_queue(agc, queue_ws, cycle_ctx=cycle_ctx, queue_sh=queue_sh)
                         if enq.get("enqueued") or enq.get("upgraded_p0"):
                             logging.info(
                                 f"Manual Queue Enqueue: +{enq['enqueued']} new, "
