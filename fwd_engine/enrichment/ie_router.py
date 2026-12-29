@@ -784,10 +784,15 @@ async def dispatch_manual_curation_batches(
             else:
                 ws_rows = ws_rows_by_sid.get(sid) or await _ws_get_all_values(ws_cache[sid])
                 ws_rows_by_sid[sid] = ws_rows
-            if ie["can_curation"] and _count_pending_from_rows(ws_rows, IE_IDX_CURATION_REQ) == 0:
-                eligible_curation.append(ie)
-            if ie["can_company"] and _count_pending_from_rows(ws_rows, IE_IDX_CDP_REQ) == 0:
-                eligible_company.append(ie)
+            total_pending = (
+                _count_pending_from_rows(ws_rows, IE_IDX_CURATION_REQ)
+                + _count_pending_from_rows(ws_rows, IE_IDX_CDP_REQ)
+            )
+            if total_pending == 0:
+                if ie["can_curation"]:
+                    eligible_curation.append(ie)
+                if ie["can_company"]:
+                    eligible_company.append(ie)
         except Exception as err:
             logging.warning(f"IE Router: Could not inspect Console for {ie['name']} ({sid}): {err}")
 
@@ -825,11 +830,15 @@ async def dispatch_manual_curation_batches(
     for ie in eligible_company:
         sid = ie["sheet_id"]
         seen_in_ie = existing_domains_by_sid.get(sid, set())
+        sid_map = appended_by_sid.setdefault(sid, {})
         for d in company_plan.get(ie["name"], []):
             dk = _clean(d.get("domain")).lower()
             if not dk or dk in seen_in_ie:
                 continue
-            entry = appended_by_sid.setdefault(sid, {}).setdefault(
+            # Enforce combined max_batch cap across Curation + CDP for the same IE
+            if dk not in sid_map and len(sid_map) >= max_batch:
+                continue
+            entry = sid_map.setdefault(
                 dk, {"ie_row": ie["row_number"], "ie_name": ie["name"], "record": d, "cur": False, "comp": False}
             )
             entry["comp"] = True
