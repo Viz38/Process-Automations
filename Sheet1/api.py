@@ -231,8 +231,25 @@ async def _mis_snapshot_daily_loop():
             await asyncio.sleep(60)
 
 
+_ingestion_lock = asyncio.Lock()
+
+
+async def _run_detached_incremental_fetch(sheet_id: str) -> int:
+    """Run incremental non-duplicate ingestion even while a pipeline batch is active."""
+    if _ingestion_lock.locked():
+        logger.info(f"ℹ️ [Detached Fetch] Ingestion already running for {sheet_id}; skipping overlapping tick.")
+        return 0
+    async with _ingestion_lock:
+        from common.tracxn_domain_ingestor import TracxnDomainIngestor
+        ingestor = TracxnDomainIngestor()
+        sheet_cfg = {"name": f"Sheet-{sheet_id[:8]}", "sheet_id": sheet_id}
+        count = await asyncio.to_thread(ingestor.ingest_domains_for_sheet, sheet_cfg, clear_first=False)
+        logger.info(f"✅ [Detached Fetch] Incremental ingestion completed for {sheet_id}: {count} row(s) appended.")
+        return int(count or 0)
+
+
 async def _continuous_24x7_loop():
-    """24x7 continuous loop: at launch (after 5s) and every 15 minutes, append non-duplicate new domains and run pipeline if idle."""
+    """24x7 continuous loop: at launch (after 5s) and every 15 minutes, always run detached incremental fetch, and start pipeline if idle."""
     await asyncio.sleep(5)
     while True:
         try:
@@ -242,7 +259,8 @@ async def _continuous_24x7_loop():
                     or state.get("status") in ("running", "stopping")
                 )
             if busy:
-                logger.info("⏳ [24x7 Loop] Pipeline/fetch already in progress; skipping this 15-min cycle.")
+                logger.info("🔄 [24x7 Loop] Pipeline active — running detached incremental fetch on 15-min schedule...")
+                await _run_detached_incremental_fetch(settings.CF_SHEET_ID)
             else:
                 logger.info("🔄 [24x7 Loop] Starting incremental non-duplicate domain fetch + pipeline run...")
                 await run_clear_and_fetch_task(settings.CF_SHEET_ID, clear_first=False)

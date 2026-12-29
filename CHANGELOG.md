@@ -1,6 +1,14 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Decouple 15-Min Incremental Domain Fetch from Active Pipeline
+Files changed:
+- `Sheet1/api.py`
+Reason:
+Added `_ingestion_lock` and `_run_detached_incremental_fetch()` so `_continuous_24x7_loop()` runs incremental non-duplicate domain ingestion every 15 minutes even while a pipeline batch is active (preventing skipped fetch ticks when busy).
+Related tests:
+- `python3 -m py_compile Sheet1/api.py` (PASS)
+
 ## [2026-12-29] Apply Exact Col AJ Statuses for Dropped DB Sheet Cases
 Files changed:
 - `common/tracxn_domain_ingestor.py`
