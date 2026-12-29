@@ -421,13 +421,28 @@ async def enqueue_from_ops_rows(
     if p0_upgrades:
         await queue_ws.batch_update(p0_upgrades, value_input_option="RAW")
     if to_append:
+        start_idx = max(2, len(existing_rows))
         await append_rows_anchored(queue_ws, to_append, table_range="A1:BU2", value_input_option="RAW")
+        # Re-write any =HYPERLINK(...) cells in BJ/BK using USER_ENTERED so links stay clickable
+        # while all 24-hex ID columns remain safely written as RAW.
+        hl_ups: List[Dict[str, Any]] = []
+        cur_col = col_letter(PQ_IDX_CURATION_SHEET)
+        cdp_col = col_letter(PQ_IDX_CDP_SHEET)
+        for off, q_r in enumerate(to_append):
+            r_num = start_idx + 1 + off
+            bj_v = _clean(q_r[PQ_IDX_CURATION_SHEET])
+            bk_v = _clean(q_r[PQ_IDX_CDP_SHEET])
+            if bj_v.upper().startswith("=HYPERLINK("):
+                hl_ups.append({"range": f"{cur_col}{r_num}", "values": [[bj_v]]})
+            if bk_v.upper().startswith("=HYPERLINK("):
+                hl_ups.append({"range": f"{cdp_col}{r_num}", "values": [[bk_v]]})
+        if hl_ups:
+            await queue_ws.batch_update(hl_ups, value_input_option="USER_ENTERED")
         # Clear header fill & bold inherited from Row 2 during INSERT_ROWS append
         sh_target = queue_sh or getattr(queue_ws, "spreadsheet", None)
         if sh_target is not None:
             try:
                 from fwd_engine.enrichment.ie_router import _book_batch_update
-                start_idx = max(2, len(existing_rows))
                 reqs = build_ie_added_fill_requests(
                     getattr(queue_ws, "id", 0) or 0,
                     start_idx,
