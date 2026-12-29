@@ -1,6 +1,14 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-29] Apply Exact Col AJ Statuses for Dropped DB Sheet Cases
+Files changed:
+- `common/tracxn_domain_ingestor.py`
+Reason:
+Mapped all eligible dropped DB sheet cases to the exact requested `Col AJ` statuses: `PARENT_ALREADY_PUBLISHED` (`parent_domain_exists`), `Invalid_URL_DP_unableToCreate` (`not new_dp`), `INVALID_URL` (blank domain cell), `INVALID_URL_EMPTY` (non-empty string without `.`), and `INTERNAL_PF_LINK` (contains `tracxn.com`). Closed tickets, ineligible `Col I` rows, and duplicates remain skipped.
+Related tests:
+- `python3 -m py_compile common/tracxn_domain_ingestor.py` (PASS)
+
 ## [2026-12-29] Mark Unresolved/Invalid DB Sheet Domains as 'Invalid URL'
 Files changed:
 - `common/tracxn_domain_ingestor.py`

@@ -560,18 +560,33 @@ class TracxnDomainIngestor:
                     else 1
                 )
                 should_collect_extra = is_ts1 or (is_secondary and not extra_sheet_id)
+                pre_dropped_rows: List[Tuple[str, str, str, str, str, str]] = getattr(self, "_last_pre_dropped_rows", [])
+                if is_ts1 or is_secondary:
+                    pre_dropped_rows = []
                 for row_idx_1, er in enumerate(extra_rows[start_idx:], start=start_idx + 1):
-                    if not er or len(er) <= 2:
+                    if not er:
                         continue
-                    dom_norm = self._clean_ticket_domain(er[2] if len(er) > 2 else "")
-                    if not dom_norm or "tracxn.com" in dom_norm or "." not in dom_norm:
-                        continue
+                    ticket_id = str(er[0] or "").strip()
+                    raw_dom_cell = str(er[2] if len(er) > 2 else "").strip()
+                    dom_norm = self._clean_ticket_domain(raw_dom_cell)
                     is_open = self._is_ticket_row_eligible(
                         er,
                         is_ts1=is_ts1,
                         is_secondary=is_secondary,
                     )
-                    ticket_id = str(er[0] or "").strip()
+                    if not dom_norm or "tracxn.com" in dom_norm or "." not in dom_norm:
+                        if should_collect_extra and is_open:
+                            if not raw_dom_cell:
+                                drop_status, drop_reason = "INVALID_URL", "Blank domain cell"
+                            elif "tracxn.com" in dom_norm or "tracxn.com" in raw_dom_cell.lower():
+                                drop_status, drop_reason = "INTERNAL_PF_LINK", "Internal tracxn.com link"
+                            else:
+                                drop_status, drop_reason = "INVALID_URL_EMPTY", f"Non-domain string without dot: {raw_dom_cell[:120]}"
+                            dedup_key = ticket_id or f"{dom_norm or raw_dom_cell}:{drop_status}"
+                            if dedup_key not in extra_open_seen:
+                                extra_open_seen.add(dedup_key)
+                                pre_dropped_rows.append((ticket_id, raw_dom_cell or dom_norm, "", "", drop_status, drop_reason))
+                        continue
                     if ticket_id:
                         prev_open = ticket_is_open.get(dom_norm)
                         same_sheet = (ticket_source_url_map.get(dom_norm) == sheet_url)
@@ -608,6 +623,7 @@ class TracxnDomainIngestor:
 
         self._last_ticket_source_urls = ticket_source_url_map
         self._last_ts1_missing_dp_rows = ts1_missing_dp_rows
+        self._last_pre_dropped_rows = pre_dropped_rows if "pre_dropped_rows" in locals() else []
         return ticket_map, extra_open_rows
 
     def _resolve_and_backfill_extra_rows(
@@ -649,14 +665,14 @@ class TracxnDomainIngestor:
             if st == "parent_domain_exists":
                 parent_dom = str(info.get("parent_domain") or "").strip()
                 parent_link = f"https://platform.tracxn.com/e/company/companyprofile/{new_dp}/" if new_dp else ""
-                parent_exists_rows.append((ticket_id, dom, new_dp, parent_link, "ALREADY_PUBLISHED", f"Already Published (single dot): {parent_dom}" if parent_dom else "Already Published (single dot)"))
-                logger.info(f"[{s_name}] Marking TS1 subdomain '{dom}' as ALREADY_PUBLISHED ({ALREADY_PUBLISHED_SINGLE_DOT}: {parent_dom}).")
+                parent_exists_rows.append((ticket_id, dom, new_dp, parent_link, "PARENT_ALREADY_PUBLISHED", f"Already Published (single dot): {parent_dom}" if parent_dom else "Already Published (single dot)"))
+                logger.info(f"[{s_name}] Marking TS1 subdomain '{dom}' as PARENT_ALREADY_PUBLISHED ({ALREADY_PUBLISHED_SINGLE_DOT}: {parent_dom}).")
                 continue
             if not new_dp:
                 err_msg = str(info.get("error_message") or "").strip()
                 reason = f"{st}: {err_msg}".strip(": ") if (st or err_msg) else "Unresolved Tracxn Domain Profile ID"
-                parent_exists_rows.append((ticket_id, dom, "", "", "Invalid URL", reason[:240]))
-                logger.warning(f"[{s_name}] Marking TS1 domain '{dom}' as Invalid URL on Console ({reason}).")
+                parent_exists_rows.append((ticket_id, dom, "", "", "Invalid_URL_DP_unableToCreate", reason[:240]))
+                logger.warning(f"[{s_name}] Marking TS1 domain '{dom}' as Invalid_URL_DP_unableToCreate on Console ({reason}).")
                 continue
 
             new_link = f"https://platform.tracxn.com/e/company/companyprofile/{new_dp}/"
@@ -1068,10 +1084,12 @@ class TracxnDomainIngestor:
                 row_41[40] = ticket_source_map.get(dom) or default_ts1_url
                 new_rows_57.append(row_41)
                 extra_added += 1
-            for ticket_id, dom, dp_id_val, dp_link_val, drop_status, drop_reason in getattr(self, "_last_parent_exists_rows", []) or []:
-                if dom in domain_seen:
+            dropped_all = list(getattr(self, "_last_parent_exists_rows", []) or []) + list(getattr(self, "_last_pre_dropped_rows", []) or [])
+            for ticket_id, dom, dp_id_val, dp_link_val, drop_status, drop_reason in dropped_all:
+                dedup_k = (dom or ticket_id or drop_status).lower()
+                if not dedup_k or dedup_k in domain_seen:
                     continue
-                domain_seen.add(dom)
+                domain_seen.add(dedup_k)
                 row_41 = [""] * 41
                 row_41[0] = ticket_id
                 row_41[1] = dom
