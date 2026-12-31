@@ -1562,16 +1562,30 @@ async def sync_completed_ie_rows_to_main_sheet(
                                     m_row[OP_IDX_IF_PF_STATUS] = "DONE"
                                     m_row[OP_IDX_IF_PF_TIME] = ts_mv
                                     updates.append({"range": f"{_col_letter(OP_IDX_IF_PF_STATUS)}{r_idx}:{_col_letter(OP_IDX_IF_PF_TIME)}{r_idx}", "values": [["DONE", ts_mv]]})
+                            from fwd_engine.ai.prompt_store import resolve_feed_check_tag_from_cache
+                            existing_t = [t.strip() for t in _clean(m_row[OP_IDX_HASHTAGS_ADDED]).split(",") if t.strip()]
+                            fc_tag_cand = resolve_feed_check_tag_from_cache(
+                                _clean(m_row[OP_IDX_FEED_NAME]),
+                                feed_id_v,
+                                _clean(m_row[OP_IDX_FEED_VERIFICATION]),
+                            )
+                            extra_tag_st: Dict[str, str] = {}
                             t_if, t_pf, t_disc, _ = await sync_post_movement_hashtags_async(
                                 dom, m_row[OP_IDX_CF_IF_STATUS], m_row[OP_IDX_IF_PF_STATUS],
-                                "", "", "", industry_funnel_id=ind_fid, token=tok_ie, session=http_sess
+                                "", "", "", industry_funnel_id=ind_fid, token=tok_ie, session=http_sess,
+                                feed_check_tag=fc_tag_cand, existing_hashtags=existing_t, extra_tag_status_out=extra_tag_st,
+                            )
+                            confirmed_extra = (
+                                [fc_tag_cand]
+                                if fc_tag_cand and str(extra_tag_st.get("feed_check_tag") or "").strip().upper() in ("YES", "TRUE")
+                                else None
                             )
                             from fwd_engine.enrichment.sr_integration import merge_sr_and_discovery_hashtags
-                            existing_t = [t.strip() for t in _clean(m_row[OP_IDX_HASHTAGS_ADDED]).split(",") if t.strip()]
                             merged_t = merge_sr_and_discovery_hashtags(
                                 existing_t, m_row[OP_IDX_SD], m_row[OP_IDX_LD],
                                 m_row[OP_IDX_CF_IF_STATUS], m_row[OP_IDX_IF_PF_STATUS],
                                 tag_status_if=t_if, tag_status_pf=t_pf, tag_status_discovery=t_disc,
+                                extra_hashtags=confirmed_extra,
                             )
                             m_row[OP_IDX_HASHTAGS_ADDED] = ", ".join(merged_t)
                             updates.append({"range": f"{_col_letter(OP_IDX_HASHTAGS_ADDED)}{r_idx}", "values": [[m_row[OP_IDX_HASHTAGS_ADDED]]]})

@@ -31,7 +31,7 @@ _IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 CONFIG_SHEET_ID = get_sheet_id("CONFIG_SHEET_ID")
 
-CSV_HEADERS = ["tab", "department", "process_step", "industry", "prompt", "extra_id"]
+CSV_HEADERS = ["tab", "department", "process_step", "industry", "prompt", "extra_id", "tag", "tag_status"]
 TAXONOMY_CSV_HEADERS = [
     "kind",
     "industry_funnel",
@@ -293,7 +293,7 @@ def _extract_prompt_and_taxonomy_rows(
             "extra_id": "",
         })
 
-    # 4. Feed Check - Prompts (Cols A..F: Sl.No, Date, Feed Name, Prompt, Feed ID, Feed Type)
+    # 4. Feed Check - Prompts (Cols A..J: Sl.No, Date, Feed Name, Prompt, Feed ID, Feed Type, Prompt Link, MsgID, Tags, Tag Status)
     fc_vals = tab_values.get("Feed Check - Prompts") or []
     for r in fc_vals[1:]:
         if len(r) < 4:
@@ -301,6 +301,8 @@ def _extract_prompt_and_taxonomy_rows(
         f_name = str(r[2]).strip()
         p_txt = str(r[3])
         fid = str(r[4]).strip() if len(r) > 4 else ""
+        tag = str(r[8]).strip() if len(r) > 8 else ""
+        tag_status = str(r[9]).strip() if len(r) > 9 else ""
         if f_name and p_txt.strip():
             prompts_out.append({
                 "tab": "Feed Check - Prompts",
@@ -309,9 +311,117 @@ def _extract_prompt_and_taxonomy_rows(
                 "industry": f_name,
                 "prompt": p_txt,
                 "extra_id": fid,
+                "tag": tag,
+                "tag_status": tag_status,
             })
 
     return prompts_out, taxonomy_out
+
+
+def resolve_feed_check_tag(
+    centralised_prompts: Optional[dict],
+    feed_name: str,
+    feed_id: str = "",
+    feed_check_result: str = "",
+) -> str:
+    """Resolve the active Feed Check Col I tag for a domain that received Feed Check == 'Yes'.
+
+    Lookup precedence:
+      1. Exact Feed ID match (`feed_check_tags_by_feed_id`, populated only when Col J == 'Created').
+      2. Case-insensitive Feed Name match (`feed_check_tags_by_feed`).
+      3. If the feed has a dedicated specific prompt (`feed_check_prompts_by_feed`), return ''
+         (never substitute the AllFeeds general tag for a specific-prompt row without a Created tag).
+      4. Otherwise (AllFeeds general prompt), return `feed_check_general_tag` if populated & Created.
+    """
+    if not str(feed_check_result or "").strip().lower().startswith("yes"):
+        return ""
+    cp = centralised_prompts if isinstance(centralised_prompts, dict) else {}
+    fid = str(feed_id or "").strip()
+    fname = str(feed_name or "").strip().lower()
+    tags_by_id = cp.get("feed_check_tags_by_feed_id") or {}
+    tags_by_name = cp.get("feed_check_tags_by_feed") or {}
+    prompts_by_name = cp.get("feed_check_prompts_by_feed") or {}
+
+    if fid and fid in tags_by_id and str(tags_by_id[fid]).strip():
+        return str(tags_by_id[fid]).strip()
+    if fname and fname in tags_by_name and str(tags_by_name[fname]).strip():
+        return str(tags_by_name[fname]).strip()
+    if fname and fname in prompts_by_name:
+        return ""
+    return str(cp.get("feed_check_general_tag") or "").strip()
+
+
+_FC_TAG_CACHE_STATE: Dict[str, Any] = {"path": "", "mtime": -1.0, "cp": {}}
+
+
+def _load_feed_check_tag_maps_from_csv(csv_path: Optional[str] = None) -> Dict[str, Any]:
+    """Load Feed Check Col I/J tag maps from local `prompts_cache.csv` (mtime-cached, supervisor-safe)."""
+    target = csv_path or get_prompts_csv_path()
+    try:
+        mtime = os.path.getmtime(target)
+    except OSError:
+        return {}
+    if _FC_TAG_CACHE_STATE["path"] == target and _FC_TAG_CACHE_STATE["mtime"] == mtime:
+        return _FC_TAG_CACHE_STATE["cp"]
+    prompts_by_name: Dict[str, str] = {}
+    tags_by_name: Dict[str, str] = {}
+    tags_by_id: Dict[str, str] = {}
+    general_tag = ""
+    for r in load_prompts_from_csv(target):
+        if str(r.get("tab") or "").strip() != "Feed Check - Prompts":
+            continue
+        f_name = str(r.get("process_step") or r.get("industry") or "").strip().lower()
+        p_txt = str(r.get("prompt") or "").strip()
+        fid = str(r.get("extra_id") or "").strip()
+        tag = str(r.get("tag") or "").strip()
+        tag_st = str(r.get("tag_status") or "").strip().lower()
+        if f_name == "allfeeds":
+            if tag and tag_st == "created":
+                general_tag = tag
+            continue
+        if f_name and p_txt:
+            prompts_by_name[f_name] = p_txt
+        if tag and tag_st == "created":
+            if f_name:
+                tags_by_name[f_name] = tag
+            if fid:
+                tags_by_id[fid] = tag
+    cp = {
+        "feed_check_prompts_by_feed": prompts_by_name,
+        "feed_check_tags_by_feed": tags_by_name,
+        "feed_check_tags_by_feed_id": tags_by_id,
+        "feed_check_general_tag": general_tag,
+    }
+    _FC_TAG_CACHE_STATE["path"] = target
+    _FC_TAG_CACHE_STATE["mtime"] = mtime
+    _FC_TAG_CACHE_STATE["cp"] = cp
+    return cp
+
+
+def resolve_feed_check_tag_from_cache(
+    feed_name: str,
+    feed_id: str = "",
+    feed_check_result: str = "",
+    *,
+    centralised_prompts: Optional[dict] = None,
+    csv_path: Optional[str] = None,
+) -> str:
+    """Resolve the active Feed Check Col I tag from in-memory cache or daily `prompts_cache.csv`."""
+    if not str(feed_check_result or "").strip().lower().startswith("yes"):
+        return ""
+    cp = centralised_prompts if (isinstance(centralised_prompts, dict) and "feed_check_tags_by_feed" in centralised_prompts) else None
+    if cp is None:
+        try:
+            import fwd_engine.pipeline.engine as _pe
+            rc = getattr(_pe, "_RUN_CACHE", None)
+            rc_cp = rc.get("centralised_prompts") if isinstance(rc, dict) else None
+            if isinstance(rc_cp, dict) and "feed_check_tags_by_feed" in rc_cp:
+                cp = rc_cp
+        except Exception:
+            cp = None
+    if cp is None:
+        cp = _load_feed_check_tag_maps_from_csv(csv_path)
+    return resolve_feed_check_tag(cp, feed_name, feed_id, feed_check_result)
 
 
 def ensure_daily_config_synced(
@@ -365,7 +475,7 @@ def ensure_daily_config_synced(
         ("Discovery - Prompts", "'Discovery - Prompts'!A:E"),
         ("SR - Prompts", "'SR - Prompts'!A:I"),
         ("Companies Data - Prompts", "'Companies Data - Prompts'!A:C"),
-        ("Feed Check - Prompts", "'Feed Check - Prompts'!A:F"),
+        ("Feed Check - Prompts", "'Feed Check - Prompts'!A:J"),
     )
 
     try:

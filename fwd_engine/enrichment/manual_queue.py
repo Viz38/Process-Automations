@@ -812,16 +812,30 @@ async def sync_completed_ie_rows_to_queue(
                                 q_row[PQ_IDX_IF_PF_STATUS], q_row[PQ_IDX_IF_PF_TIME] = "DONE", ts
                                 raw_updates.append({"range": f"{col_letter(PQ_IDX_IF_PF_STATUS)}{r_num}:{col_letter(PQ_IDX_IF_PF_TIME)}{r_num}", "values": [["DONE", ts]]})
                                 mirror_raw[OP_IDX_IF_PF_STATUS], mirror_raw[OP_IDX_IF_PF_TIME] = "DONE", ts
+                        from fwd_engine.ai.prompt_store import resolve_feed_check_tag_from_cache
+                        ex_tags = [t.strip() for t in _clean(q_row[PQ_IDX_HASHTAGS_ADDED]).split(",") if t.strip()]
+                        fc_tag_cand = resolve_feed_check_tag_from_cache(
+                            _clean(q_row[PQ_IDX_FEED_NAME]),
+                            feed_id_v,
+                            _clean(q_row[PQ_IDX_FEED_VERIFICATION]),
+                        )
+                        extra_tag_st: Dict[str, str] = {}
                         t_if, t_pf, t_disc, _ = await sync_post_movement_hashtags_async(
                             dkey, q_row[PQ_IDX_CF_IF_STATUS], q_row[PQ_IDX_IF_PF_STATUS], "", "", "",
                             industry_funnel_id=ind_fid, token=tok, session=http_sess,
+                            feed_check_tag=fc_tag_cand, existing_hashtags=ex_tags, extra_tag_status_out=extra_tag_st,
+                        )
+                        confirmed_extra = (
+                            [fc_tag_cand]
+                            if fc_tag_cand and str(extra_tag_st.get("feed_check_tag") or "").strip().upper() in ("YES", "TRUE")
+                            else None
                         )
                         from fwd_engine.enrichment.sr_integration import merge_sr_and_discovery_hashtags
-                        ex_tags = [t.strip() for t in _clean(q_row[PQ_IDX_HASHTAGS_ADDED]).split(",") if t.strip()]
                         merged_t = merge_sr_and_discovery_hashtags(
                             ex_tags, q_row[PQ_IDX_SD], q_row[PQ_IDX_LD],
                             q_row[PQ_IDX_CF_IF_STATUS], q_row[PQ_IDX_IF_PF_STATUS],
                             tag_status_if=t_if, tag_status_pf=t_pf, tag_status_discovery=t_disc,
+                            extra_hashtags=confirmed_extra,
                         )
                         q_row[PQ_IDX_HASHTAGS_ADDED] = ", ".join(merged_t)
                         raw_updates.append({"range": f"{col_letter(PQ_IDX_HASHTAGS_ADDED)}{r_num}", "values": [[q_row[PQ_IDX_HASHTAGS_ADDED]]]})

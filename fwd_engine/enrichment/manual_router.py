@@ -521,6 +521,14 @@ async def sync_completed_ie_rows_to_main_sheet_async(
                                     )
                                     m_row[COL_WRITE_API_PF_STATUS] = "DONE" if pf_res in ("TRUE", "DONE") else str(pf_res or "FAILED")
 
+                                from fwd_engine.ai.prompt_store import resolve_feed_check_tag_from_cache
+                                existing_tags = [t.strip() for t in _col(m_row, COL_HASHTAGS_ADDED).split(",") if t.strip()]
+                                fc_tag_cand = resolve_feed_check_tag_from_cache(
+                                    _col(m_row, COL_FEED_NAME),
+                                    feed_fid,
+                                    _col(m_row, COL_FEED_VERIFICATION),
+                                )
+                                extra_tag_st: Dict[str, str] = {}
                                 t_if, t_pf, t_disc, _ = await sync_post_movement_hashtags_async(
                                     dom,
                                     m_row[COL_WRITE_API_STATUS],
@@ -532,8 +540,15 @@ async def sync_completed_ie_rows_to_main_sheet_async(
                                     output_data_if=_col(m_row, COL_IF_NUM),
                                     token=tok,
                                     session=http_sess,
+                                    feed_check_tag=fc_tag_cand,
+                                    existing_hashtags=existing_tags,
+                                    extra_tag_status_out=extra_tag_st,
                                 )
-                                existing_tags = [t.strip() for t in _col(m_row, COL_HASHTAGS_ADDED).split(",") if t.strip()]
+                                confirmed_extra = (
+                                    [fc_tag_cand]
+                                    if fc_tag_cand and str(extra_tag_st.get("feed_check_tag") or "").strip().upper() in ("YES", "TRUE")
+                                    else None
+                                )
                                 merged_tags = merge_sr_and_discovery_hashtags(
                                     existing_tags,
                                     m_row[COL_SD],
@@ -543,6 +558,7 @@ async def sync_completed_ie_rows_to_main_sheet_async(
                                     tag_status_if=t_if,
                                     tag_status_pf=t_pf,
                                     tag_status_discovery=t_disc,
+                                    extra_hashtags=confirmed_extra,
                                 )
                                 if merged_tags:
                                     m_row[COL_HASHTAGS_ADDED] = ", ".join(merged_tags)

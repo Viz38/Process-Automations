@@ -586,6 +586,7 @@ def merge_sr_and_discovery_hashtags(
     tag_status_discovery: str = "",
     is_low_webscrap: bool = False,
     is_incorrect_pred: bool = False,
+    extra_hashtags: Optional[Sequence[str]] = None,
 ) -> List[str]:
     """
     Combines SR and Discovery hashtags into a deduplicated ordered list for Col BB.
@@ -621,6 +622,9 @@ def merge_sr_and_discovery_hashtags(
     if cf_done and pf_done and str(tag_status_discovery or "").strip().upper() in ("YES", "TRUE", ""):
         if str(tag_status_discovery or "").strip().upper() in ("YES", "TRUE"):
             _add("bu_llm_discovery_processing")
+
+    for t in extra_hashtags or []:
+        _add(t)
 
     return merged
 

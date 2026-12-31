@@ -1929,6 +1929,9 @@ def _load_centralised_prompts_from_sheet(sh, ws_titles: Optional[List[str]] = No
         "sd_ld_prompt": "",
         "feed_check_general_prompt": "",
         "feed_check_prompts_by_feed": {},
+        "feed_check_general_tag": "",
+        "feed_check_tags_by_feed": {},
+        "feed_check_tags_by_feed_id": {},
     }
     titles = set(ws_titles) if ws_titles is not None else {w.title for w in sh.worksheets()}
 
@@ -1967,13 +1970,25 @@ def _load_centralised_prompts_from_sheet(sh, ws_titles: Optional[List[str]] = No
         fc_rows = sh.worksheet("Feed Check - Prompts").get_all_values()
         if len(fc_rows) > 1 and len(fc_rows[1]) >= 4:
             result["feed_check_general_prompt"] = str(fc_rows[1][3]).strip()
+            _gen_tag = str(fc_rows[1][8]).strip() if len(fc_rows[1]) > 8 else ""
+            _gen_tag_st = str(fc_rows[1][9]).strip().lower() if len(fc_rows[1]) > 9 else ""
+            if _gen_tag and _gen_tag_st == "created":
+                result["feed_check_general_tag"] = _gen_tag
         for r in fc_rows[2:]:
             if len(r) < 4:
                 continue
             feed_name = str(r[2]).strip().lower()
             prompt = str(r[3]).strip()
+            feed_id = str(r[4]).strip() if len(r) > 4 else ""
+            tag = str(r[8]).strip() if len(r) > 8 else ""
+            tag_status = str(r[9]).strip().lower() if len(r) > 9 else ""
             if feed_name and prompt:
                 result["feed_check_prompts_by_feed"][feed_name] = prompt
+            if tag and tag_status == "created":
+                if feed_name:
+                    result["feed_check_tags_by_feed"][feed_name] = tag
+                if feed_id:
+                    result["feed_check_tags_by_feed_id"][feed_id] = tag
 
     return result
 
@@ -2027,27 +2042,41 @@ def load_or_refresh_run_config(gc, force_refresh=False):
     run_cache_path = os.path.join(cache_dir, "run_cache.json")
     candidate_cache_files = [run_cache_path]
 
+    # Detect stale on-disk run_cache.json missing Feed Check Col I/J tag maps so it refreshes once automatically
+    _disk_rc_candidate = None
+    _force_config_sync = force_refresh
+    if not force_refresh and os.path.exists(run_cache_path):
+        try:
+            with open(run_cache_path, "r", encoding="utf-8") as f_rc_chk:
+                _disk_rc_candidate = json.load(f_rc_chk)
+            _cp_disk = _disk_rc_candidate.get("centralised_prompts") if isinstance(_disk_rc_candidate, dict) else None
+            if (
+                isinstance(_disk_rc_candidate, dict)
+                and _disk_rc_candidate.get("synced_date_ist") == today_ist_str
+                and _disk_rc_candidate.get("basic_config")
+                and not (isinstance(_cp_disk, dict) and "feed_check_tags_by_feed" in _cp_disk)
+            ):
+                _force_config_sync = True
+                _disk_rc_candidate = None
+        except Exception:
+            _disk_rc_candidate = None
+
     # Always keep daily prompts_cache.csv & taxonomy_cache.csv in sync (once/day unless forced)
     try:
-        ensure_daily_config_synced(gc, sheet_id=Config_Sheet_ID, force=force_refresh)
+        ensure_daily_config_synced(gc, sheet_id=Config_Sheet_ID, force=_force_config_sync)
     except Exception as _ps_err:
         logging.debug(f"Daily prompt/taxonomy cache pre-sync warning: {_ps_err}")
 
     # Fast path: reuse today's already-built local run_cache.json without redundant Sheets reads
-    if not force_refresh and os.path.exists(run_cache_path):
-        try:
-            with open(run_cache_path, "r", encoding="utf-8") as f_rc:
-                disk_rc = json.load(f_rc)
-            if isinstance(disk_rc, dict) and disk_rc.get("synced_date_ist") == today_ist_str and disk_rc.get("basic_config"):
-                disk_rc["nim_config"] = {
-                    "NIM_Model_To_Pick": settings.Nvidia_Base_Model if settings else Nvidia_Base_Model,
-                    "tokenArray": [["", "", "", "", k] for k in NIM_HARDCODED_KEYS],
-                }
-                _RUN_CACHE = disk_rc
-                logging.info(f"✅ Reusing today's daily config cache ({today_ist_str}) from {run_cache_path}.")
-                return _RUN_CACHE
-        except Exception:
-            pass
+    if not _force_config_sync and isinstance(_disk_rc_candidate, dict):
+        if _disk_rc_candidate.get("synced_date_ist") == today_ist_str and _disk_rc_candidate.get("basic_config"):
+            _disk_rc_candidate["nim_config"] = {
+                "NIM_Model_To_Pick": settings.Nvidia_Base_Model if settings else Nvidia_Base_Model,
+                "tokenArray": [["", "", "", "", k] for k in NIM_HARDCODED_KEYS],
+            }
+            _RUN_CACHE = _disk_rc_candidate
+            logging.info(f"✅ Reusing today's daily config cache ({today_ist_str}) from {run_cache_path}.")
+            return _RUN_CACHE
 
     if not Config_Sheet_ID:
         logging.warning("Config_Sheet_ID is empty. Checking local disk cache fallback...")
@@ -3982,6 +4011,15 @@ async def Extract_AI_Engine_Output(row,raw_data_beat_soup,SHEET_ID, EXTRACTING_S
                 if_pf_status = "DONE"
 
         #********************************************* Post-Movement Hashtags Sync (With Full Token Retries) *******************
+        from fwd_engine.ai.prompt_store import resolve_feed_check_tag
+        _cp_tags = cp_fc or (_RUN_CACHE.get("centralised_prompts") if isinstance(_RUN_CACHE, dict) else None)
+        _fc_tag_cand = resolve_feed_check_tag(
+            _cp_tags,
+            final_feed_name,
+            final_feed_id,
+            feed_check_result,
+        )
+        _extra_tag_status: Dict[str, str] = {}
         tag_status_if, tag_status_pf, tag_status_discovery, _ = await sync_post_movement_hashtags_async(
             domain,
             cf_if_status,
@@ -3993,6 +4031,14 @@ async def Extract_AI_Engine_Output(row,raw_data_beat_soup,SHEET_ID, EXTRACTING_S
             output_data_if=output_data_if,
             token=token,
             session=session,
+            feed_check_tag=_fc_tag_cand,
+            existing_hashtags=(existing_bb_tags or existing_input_tags),
+            extra_tag_status_out=_extra_tag_status,
+        )
+        _confirmed_extra_tags = (
+            [_fc_tag_cand]
+            if _fc_tag_cand and str(_extra_tag_status.get("feed_check_tag") or "").strip().upper() in ("YES", "TRUE")
+            else None
         )
 
         combined_hashtags_list = merge_sr_and_discovery_hashtags(
@@ -4005,6 +4051,7 @@ async def Extract_AI_Engine_Output(row,raw_data_beat_soup,SHEET_ID, EXTRACTING_S
             tag_status_pf=tag_status_pf,
             tag_status_discovery=tag_status_discovery,
             is_low_webscrap=(not is_valid_sd_ld(sr_sd, sr_ld) and sr_sd in ("NO_DATA", "PARKED_LLM", "")),
+            extra_hashtags=_confirmed_extra_tags,
         )
         if domain_profile_id and token and is_valid_sd_ld(sr_sd, sr_ld):
             await sync_sr_profile_descriptions_async(
@@ -7814,6 +7861,15 @@ async def Process_Review_domain(session, row, row_number, client, semaphore, SHE
                 _is_valid_ts_movement(if_pf_time)
             )
 
+            from fwd_engine.ai.prompt_store import resolve_feed_check_tag
+            _rev_bb_tags = [t.strip() for t in str(existing_bb).split(",") if t.strip()]
+            _rev_fc_tag = resolve_feed_check_tag(
+                _RUN_CACHE.get("centralised_prompts") if isinstance(_RUN_CACHE, dict) else None,
+                safe_str(row[COL_FEED_NAME]).strip() if len(row) > COL_FEED_NAME else "",
+                safe_str(row[COL_FEED_ID]).strip() if len(row) > COL_FEED_ID else "",
+                safe_str(row[COL_FEED_VERIFICATION]).strip() if len(row) > COL_FEED_VERIFICATION else "",
+            )
+            _rev_extra_st: Dict[str, str] = {}
             existing_disc = "YES" if "bu_llm_discovery_processing" in str(existing_bb) else ""
             tagStatusForIF, tagStatusForPF, tag_status_discovery, discovery_bq = await sync_post_movement_hashtags_async(
                 domain,
@@ -7827,14 +7883,19 @@ async def Process_Review_domain(session, row, row_number, client, semaphore, SHE
                 token=TOKEN,
                 session=session,
                 is_moved=is_moved_row,
+                feed_check_tag=_rev_fc_tag,
+                existing_hashtags=_rev_bb_tags,
+                extra_tag_status_out=_rev_extra_st,
             )
             if not discovery_bq and existing_disc and not is_moved_row:
                 discovery_bq = existing_disc
 
             # Operations 62-col review slice: Cols 45-49 (AS-AW, indices 44-48)
-            bb_tags = [t.strip() for t in str(existing_bb).split(",") if t.strip()]
+            bb_tags = list(_rev_bb_tags)
             if str(tag_status_review).strip().upper() == "YES" and "domainformanualreview" not in [t.lower() for t in bb_tags]:
                 bb_tags.append("domainformanualreview")
+            if _rev_fc_tag and str(_rev_extra_st.get("feed_check_tag") or "").strip().upper() in ("YES", "TRUE") and _rev_fc_tag.lower() not in [t.lower() for t in bb_tags]:
+                bb_tags.append(_rev_fc_tag)
             output_row = [
                 cf_if_status,
                 cf_if_time or (safe_str(row[COL_CF_IF_TIME]) if len(row) > COL_CF_IF_TIME else ""),
@@ -8141,6 +8202,15 @@ async def Execute_Phase4_Ingestion_Write_APIs(client, mainheaders, SHEET_ID, EXT
                     )
 
                     # Post-movement hashtags sync (with full token retries)
+                    from fwd_engine.ai.prompt_store import resolve_feed_check_tag
+                    _ing_existing_tags = [t.strip() for t in str(ht_val).split(",") if t.strip()]
+                    _ing_fc_tag = resolve_feed_check_tag(
+                        _RUN_CACHE.get("centralised_prompts") if isinstance(_RUN_CACHE, dict) else None,
+                        safe_str(row[COL_FEED_NAME]).strip() if len(row) > COL_FEED_NAME else "",
+                        safe_str(row[COL_FEED_ID]).strip() if len(row) > COL_FEED_ID else "",
+                        safe_str(row[COL_FEED_VERIFICATION]).strip() if len(row) > COL_FEED_VERIFICATION else "",
+                    )
+                    _ing_extra_st: Dict[str, str] = {}
                     tag_status_if, tag_status_pf, tag_status_discovery, discovery_bq = await sync_post_movement_hashtags_async(
                         domain,
                         cf_if_status,
@@ -8153,6 +8223,9 @@ async def Execute_Phase4_Ingestion_Write_APIs(client, mainheaders, SHEET_ID, EXT
                         token=token,
                         session=session,
                         is_moved=is_moved_ingest,
+                        feed_check_tag=_ing_fc_tag,
+                        existing_hashtags=_ing_existing_tags,
+                        extra_tag_status_out=_ing_extra_st,
                     )
                     synced_tags_list = []
                     if str(tag_status_if).strip().upper() in ("YES", "TRUE"):
@@ -8161,6 +8234,8 @@ async def Execute_Phase4_Ingestion_Write_APIs(client, mainheaders, SHEET_ID, EXT
                         synced_tags_list.append("bu_llm_feed_prediction")
                     if str(discovery_bq).strip().lower() == "yes":
                         synced_tags_list.append("bu_llm_discovery_processing")
+                    if _ing_fc_tag and str(_ing_extra_st.get("feed_check_tag") or "").strip().upper() in ("YES", "TRUE") and _ing_fc_tag.lower() not in [t.lower() for t in synced_tags_list]:
+                        synced_tags_list.append(_ing_fc_tag)
                     res_write = [cf_if_status, cf_if_time, if_pf_status, if_pf_time, ", ".join(synced_tags_list)]
                     LOCAL_CACHE.save_record(domain, {
                         "cf_if_status": cf_if_status,

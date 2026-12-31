@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import aiohttp
 import requests
@@ -425,12 +425,17 @@ async def sync_post_movement_hashtags_async(
     token: Optional[str] = None,
     session: aiohttp.ClientSession = None,
     is_moved: Optional[bool] = None,
+    feed_check_tag: str = "",
+    existing_hashtags: Optional[Sequence[str]] = None,
+    extra_tag_status_out: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, str, str, str]:
     """
     Post-movement hashtag synchronization & retry helper:
       1. CF->IF == 'DONE' (moved to Industry Funnel) -> add bu_llm_industry_prediction (Col BB).
       2. IF->PF == 'DONE' -> add bu_llm_feed_prediction (Col BC).
       3. BOTH CF->IF == 'DONE' and IF->PF == 'DONE' -> add bu_llm_discovery_processing and Col BE='yes', else 'no'/''.
+      4. Optional `feed_check_tag` (Feed Check - Prompts Col I, Col J == 'Created') -> merged into the
+         single batched PUT strictly when IF->PF == 'DONE'. Status is reported in `extra_tag_status_out`.
     Returns (tag_status_if, tag_status_pf, tag_status_discovery, discovery_bq).
     """
     valid_movement_terminals = {
@@ -463,9 +468,14 @@ async def sync_post_movement_hashtags_async(
     cur_tag_pf = safe_str(tag_status_pf).strip()
     cur_tag_disc = safe_str(tag_status_discovery).strip()
 
+    clean_fc_tag = safe_str(feed_check_tag).strip()
+    existing_lower = {safe_str(t).strip().lower() for t in (existing_hashtags or []) if safe_str(t).strip()}
+    fc_tag_already_present = bool(clean_fc_tag) and (clean_fc_tag.lower() in existing_lower)
+
     need_if = cf_moved_to_if and (cur_tag_if.upper() not in ("YES", "TRUE"))
     need_pf = pf_moved_done and (cur_tag_pf.upper() not in ("YES", "TRUE"))
     need_disc = both_done and (cur_tag_disc.upper() not in ("YES", "TRUE"))
+    need_fc_tag = bool(clean_fc_tag) and pf_moved_done and not fc_tag_already_present
 
     # Merge all missing post-movement hashtags into a single Tracxn GET+PUT call
     tags_to_add = []
@@ -475,7 +485,10 @@ async def sync_post_movement_hashtags_async(
         tags_to_add.append(tag_name_pf)
     if need_disc:
         tags_to_add.extend([Discovery_Processing_TAG_NAME, "Unified_Engine_Processed"])
+    if need_fc_tag and clean_fc_tag.lower() not in {t.lower() for t in tags_to_add}:
+        tags_to_add.append(clean_fc_tag)
 
+    batch_res = ""
     if tags_to_add:
         batch_res = await ensure_domain_hashtags_with_retry(
             domain, tags_to_add, token=token, session=session
@@ -486,6 +499,14 @@ async def sync_post_movement_hashtags_async(
             cur_tag_pf = batch_res
         if need_disc:
             cur_tag_disc = batch_res
+
+    if extra_tag_status_out is not None:
+        if not clean_fc_tag or not pf_moved_done:
+            extra_tag_status_out["feed_check_tag"] = ""
+        elif fc_tag_already_present:
+            extra_tag_status_out["feed_check_tag"] = "YES"
+        else:
+            extra_tag_status_out["feed_check_tag"] = batch_res
 
     if both_done:
         discovery_bq = "yes" if safe_str(cur_tag_disc).strip().upper() in ("YES", "TRUE") else "no"
