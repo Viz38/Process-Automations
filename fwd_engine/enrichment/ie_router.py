@@ -952,6 +952,7 @@ async def _apply_escalations_to_managers(
         return updates_by_sid, assigned_delta_by_row, completed_delta_by_row, cleared_count
 
     mgr_rows_cache: Dict[str, List[List[Any]]] = rows_by_sid if rows_by_sid is not None else {}
+    sh_by_sid: Dict[str, Any] = {}
     main_link_updates: Dict[str, Dict[str, str]] = {}
     clr_col = _col_letter(IE_IDX_CLEAR_TIME)
 
@@ -962,6 +963,7 @@ async def _apply_escalations_to_managers(
         try:
             if mgr_sid not in ws_by_sid:
                 sh_mgr = await _open_by_key_with_failover(agc, mgr_sid)
+                sh_by_sid[mgr_sid] = sh_mgr
                 ws_by_sid[mgr_sid] = await sh_mgr.worksheet(IE_CONSOLE_TAB_NAME)
             ws_mgr = ws_by_sid[mgr_sid]
             if mgr_sid not in mgr_rows_cache:
@@ -987,10 +989,18 @@ async def _apply_escalations_to_managers(
         mgr_new_row[IE_IDX_MANUAL_STATUS] = STATUS_PENDING
 
         if dkey not in active_doms:
+            existing_before = len(mgr_rows_cache[mgr_sid])
             await append_rows_anchored(
                 ws_mgr, [mgr_new_row], table_range="A1:AK2", value_input_option="USER_ENTERED"
             )
             mgr_rows_cache[mgr_sid].append(mgr_new_row)
+            try:
+                mgr_sh_obj = sh_by_sid.get(mgr_sid) or getattr(ws_mgr, "spreadsheet", None)
+                reqs = build_ie_added_fill_requests(getattr(ws_mgr, "id", 0) or 0, existing_before, existing_before + 1)
+                if reqs and mgr_sh_obj is not None:
+                    await _book_batch_update(mgr_sh_obj, {"requests": reqs})
+            except Exception:
+                pass
             assigned_delta_by_row[mgr_row_num] = assigned_delta_by_row.get(mgr_row_num, 0) + 1
 
         updates_by_sid.setdefault(ie_sid, []).append({"range": f"{clr_col}{ie_rnum}", "values": [[now_ist]]})
