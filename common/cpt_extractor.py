@@ -169,39 +169,15 @@ _MULTI_PART_TLDS = {
 
 
 def _extract_root_domain(url_or_dom: str) -> str:
-    """Extract normalized registrable root domain from any URL or hostname."""
-    s = str(url_or_dom or "").strip()
-    if not s or s.lower() in ("null", "none", "n/a", "na", "-"):
-        return ""
-    if "://" not in s and "/" in s:
-        s = s.split("/", 1)[0]
-    if "://" in s:
-        try:
-            host = urlparse(s).netloc
-        except Exception:
-            host = s
-    else:
-        host = s
-    host = host.split("@")[-1].split(":")[0].strip().lower().rstrip(".")
-    for prefix in ("www.", "m."):
-        if host.startswith(prefix):
-            host = host[len(prefix):]
-    if not host or "." not in host:
-        return ""
-    parts = [p for p in host.split(".") if p]
-    if len(parts) <= 2:
-        return ".".join(parts)
-    tail2 = ".".join(parts[-2:])
-    if tail2 in _MULTI_PART_TLDS and len(parts) >= 3:
-        return ".".join(parts[-3:])
-    return ".".join(parts[-2:])
+    """Extract normalized registrable root domain via shared PSL + multi-tenant suffix resolver."""
+    from common.public_suffix import get_registrable_root_domain
+    return get_registrable_root_domain(url_or_dom)
 
 
 def _domains_root_match(target_domain: str, candidate_website: str) -> bool:
-    """Strict registrable root-domain equality check (rejects blank or mismatched websites)."""
-    t = _extract_root_domain(target_domain)
-    c = _extract_root_domain(candidate_website)
-    return bool(t and c and t == c)
+    """Strict registrable root-domain equality check (prevents cross-tenant hosting collisions)."""
+    from common.public_suffix import domains_share_registrable_root
+    return domains_share_registrable_root(target_domain, candidate_website)
 
 
 def _get_railway_locks() -> Tuple[asyncio.Lock, asyncio.Lock, asyncio.Lock]:

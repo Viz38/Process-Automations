@@ -1,0 +1,131 @@
+# Offline fallback mirror of Global Multi Tenant Builders - Dictionary
+# Primary live editable source is loaded via env MULTI_TENANT_SUFFIXES_SHEET_ID (gid=MULTI_TENANT_SUFFIXES_GID).
+# Optional hot-additions without editing this file: .env EXTRA_MULTI_TENANT_SUFFIXES=foo.app,bar.site
+# Format: one normalized suffix per line (NEVER add bare corporate domains like wix.com, hostinger.com, github.com).
+
+wixsite.com  # Wix (Free Site)
+wixstudio.com  # Wix Studio
+wixstatic.com  # Wix Static
+canva.site  # Canva Site
+my.canva.site  # Canva My Site
+hostingersite.com  # Hostinger Site Builder
+zyrosite.com  # Hostinger / Zyro
+godaddysites.com  # GoDaddy Sites
+webflow.io  # Webflow
+framer.website  # Framer Website
+framer.app  # Framer App
+notion.site  # Notion Site
+carrd.co  # Carrd
+squarespace.com  # Squarespace (Preview / Site)
+weebly.com  # Weebly
+strikingly.com  # Strikingly
+jimdosite.com  # Jimdo Site
+webnode.page  # Webnode Page
+webnode.com  # Webnode
+site123.me  # SITE123
+ueniweb.com  # UENI
+yolasite.com  # Yola
+cargo.site  # Cargo
+tilda.ws  # Tilda (ws)
+tilda.cc  # Tilda (cc)
+studio.site  # Studio Site
+tiiny.site  # Tiiny Site
+odoo.com  # Odoo
+zohosites.com  # Zoho Sites
+business.site  # Google Business Site
+sites.google.com  # Google Sites
+softr.app  # Softr
+glide.page  # Glide Page
+glideapp.io  # Glide App
+bubbleapps.io  # Bubble
+flutterflow.app  # FlutterFlow
+typedream.app  # Typedream
+umso.co  # Umso
+dorik.io  # Dorik
+unicornplatform.page  # Unicorn Platform
+read.cv  # Read.cv
+my.salesforce-sites.com  # Salesforce Sites
+force.com  # Salesforce Force.com
+kesug.com  # InfinityFree (kesug)
+epizy.com  # InfinityFree (epizy)
+infinityfreeapp.com  # InfinityFree App
+rf.gd  # InfinityFree (rf.gd)
+free.nf  # InfinityFree (free.nf)
+42web.io  # InfinityFree (42web.io)
+great-site.net  # InfinityFree (great-site.net)
+lovestoblog.com  # InfinityFree (lovestoblog)
+wuaze.com  # InfinityFree (wuaze)
+unaux.com  # InfinityFree (unaux)
+ezyro.com  # InfinityFree (ezyro)
+totalh.net  # InfinityFree (totalh)
+000webhostapp.com  # 000webhost
+github.io  # GitHub Pages
+gitlab.io  # GitLab Pages
+bitbucket.io  # Bitbucket Pages
+codeberg.page  # Codeberg Pages
+pages.dev  # Cloudflare Pages
+workers.dev  # Cloudflare Workers
+r2.dev  # Cloudflare R2
+vercel.app  # Vercel
+netlify.app  # Netlify
+web.app  # Firebase Hosting (web.app)
+firebaseapp.com  # Firebase App
+onrender.com  # Render
+up.railway.app  # Railway (up.railway.app)
+railway.app  # Railway
+fly.dev  # Fly.io
+herokuapp.com  # Heroku
+pythonanywhere.com  # PythonAnywhere
+koyeb.app  # Koyeb
+ondigitalocean.app  # DigitalOcean App Platform
+glitch.me  # Glitch
+surge.sh  # Surge
+replit.app  # Replit App
+replit.dev  # Replit Dev
+bolt.host  # Bolt Host
+base44.app  # Base44
+lovable.app  # Lovable
+emergent.host  # Emergent Host
+manus.space  # Manus Space
+v0.app  # Vercel v0 App
+v0.dev  # Vercel v0 Dev
+streamlit.app  # Streamlit Cloud
+hf.space  # Hugging Face Spaces
+pantheonsite.io  # Pantheon
+azurewebsites.net  # Azure Web Apps
+azurestaticapps.net  # Azure Static Web Apps
+cloudfront.net  # AWS CloudFront
+s3.amazonaws.com  # AWS S3
+storage.googleapis.com  # Google Cloud Storage
+b-cdn.net  # Bunny CDN
+trycloudflare.com  # Cloudflare Tunnel
+ngrok-free.app  # ngrok Free
+myshopify.com  # Shopify
+shopifypreview.com  # Shopify Preview
+mybigcommerce.com  # BigCommerce
+bigcartel.com  # Big Cartel
+ecwid.com  # Ecwid
+mydukaan.io  # Dukaan
+dukaan.io  # Dukaan (dukaan.io)
+shoopy.in  # Shoopy
+bikayi.app  # Bikayi
+wordpress.com  # WordPress.com
+blogspot.com  # Blogger / Blogspot
+substack.com  # Substack
+beehiiv.com  # beehiiv
+medium.com  # Medium
+ghost.io  # Ghost
+gumroad.com  # Gumroad
+stan.store  # Stan Store
+linktr.ee  # Linktree
+bio.site  # Bio Site
+beacons.ai  # Beacons
+bento.me  # Bento
+imweb.me  # Imweb
+peraichi.com  # Peraichi
+base.shop  # BASE (Japan)
+stores.jp  # STORES.jp
+amebaownd.com  # Ameba Ownd
+hatenablog.com  # Hatena Blog
+tistory.com  # Tistory
+dothome.co.kr  # Dothome

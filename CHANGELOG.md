@@ -1,6 +1,24 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-31] Global Multi-Tenant Hosting Suffix & PSL Resolver
+Files changed:
+- `common/public_suffix.py` (new)
+- `common/multi_tenant_suffixes.txt` (new offline fallback mirror of editable Google Sheet)
+- `common/domain_creator.py`
+- `common/cpt_extractor.py`
+- `common/tracxn_domain_ingestor.py`
+- `Temp_Test/test_public_suffix_and_multitenant.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+1. Added shared `common/public_suffix.py` resolving registrable root domains across 3 offline-safe layers: (a) editable Google Sheet dictionary (`MULTI_TENANT_SUFFIXES_SHEET_ID` / `MULTI_TENANT_SUFFIXES_GID`, populated with 126 global builders/hosting/creator/regional providers, falling back offline to `common/multi_tenant_suffixes.txt`, plus optional `.env` `EXTRA_MULTI_TENANT_SUFFIXES`), (b) bundled Mozilla Public Suffix List via `tld.get_fld()` (`tld 0.13.2`, 10,153 ICANN + PRIVATE rules), and (c) deterministic ccTLD / 3-level regex / non-ICANN (`.vdtrxn`) fallback.
+2. Delegated `domain_creator.get_root_domain()` to `common.public_suffix.get_registrable_root_domain()` and added an advisory high-fan-out `WARNING` log when `>= 3` distinct subdomains hit `parent_domain_exists` for the same parent domain.
+3. Delegated `cpt_extractor._extract_root_domain()` and `_domains_root_match()` to `common.public_suffix` to eliminate cross-tenant LinkedIn/Railway/SQLite collisions (e.g., `abc.wixsite.com` vs `xyz.wixsite.com`, `a.github.io` vs `b.github.io`, `a.my.canva.site` vs `b.my.canva.site`).
+4. Wired `refresh_multi_tenant_suffixes_from_sheet(self.gc, force=False)` (30-min TTL) into `tracxn_domain_ingestor._resolve_and_backfill_extra_rows()` so manual edits to the Google Sheet take effect live without restarts.
+Related tests:
+- `python3 -m py_compile common/public_suffix.py common/domain_creator.py common/cpt_extractor.py common/tracxn_domain_ingestor.py Temp_Test/test_public_suffix_and_multitenant.py` (PASS)
+- `python3 -m unittest Temp_Test/test_public_suffix_and_multitenant.py Temp_Test/test_domain_creator.py Temp_Test/test_cdp_source_priority.py Temp_Test/test_social_media_blog_classification.py -v` (21/21 PASS)
+- `python3 -m unittest Temp_Test/test_env_only_sheet_refs.py -v` (8/8 PASS)
+
 ## [2026-12-29] Decouple 15-Min Incremental Domain Fetch from Active Pipeline
 Files changed:
 - `Sheet1/api.py`

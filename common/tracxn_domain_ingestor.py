@@ -646,7 +646,9 @@ class TracxnDomainIngestor:
             return extra_rows
 
         from common.domain_creator import ALREADY_PUBLISHED_SINGLE_DOT, ensure_domains_on_tracxn
+        from common.public_suffix import refresh_multi_tenant_suffixes_from_sheet
 
+        refresh_multi_tenant_suffixes_from_sheet(self.gc, force=False)
         res_map = ensure_domains_on_tracxn(missing_domains, key_manager=self.key_manager)
         ts1_row_map: Dict[str, int] = dict(getattr(self, "_last_ts1_missing_dp_rows", {}) or {})
         ts1_updates: List[Dict[str, Any]] = []

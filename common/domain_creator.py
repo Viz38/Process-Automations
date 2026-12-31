@@ -103,24 +103,9 @@ def is_valid_domain(domain: str) -> bool:
 
 
 def get_root_domain(domain: str) -> str:
-    """Extract registrable root domain, preserving two- and three-level public suffixes."""
-    if not domain:
-        return ""
-    parts = domain.split(".")
-    if len(parts) <= 2:
-        return domain
-
-    last2 = f"{parts[-2]}.{parts[-1]}"
-    last3 = f"{parts[-3]}.{last2}"
-    if THREE_LEVEL_PUBLIC_SUFFIX_REGEX.test(last3) if hasattr(THREE_LEVEL_PUBLIC_SUFFIX_REGEX, "test") else THREE_LEVEL_PUBLIC_SUFFIX_REGEX.match(last3):
-        return ".".join(parts[-4:]) if len(parts) >= 4 else domain
-
-    tld = parts[-1]
-    sld = parts[-2]
-    if last2 in EXACT_TWO_LEVEL_PUBLIC_SUFFIXES or (len(tld) == 2 and sld in MULTI_PART_SLDS):
-        return ".".join(parts[-3:])
-
-    return last2
+    """Extract registrable root domain via shared PSL + editable multi-tenant suffix resolver."""
+    from common.public_suffix import get_registrable_root_domain
+    return get_registrable_root_domain(domain)
 
 
 def is_double_dot_domain(domain: str) -> bool:
@@ -605,6 +590,21 @@ def ensure_domains_on_tracxn(
                 }
 
         results[dom] = created
+
+    # High-fan-out alert (advisory only — never auto-bypass corporate utility subdomains like aixmb.cn / kixtools.com)
+    fanout_by_parent: Dict[str, List[str]] = {}
+    for dom, info in results.items():
+        if info.get("status") == "parent_domain_exists":
+            p_dom = str(info.get("parent_domain") or "").strip()
+            if p_dom:
+                fanout_by_parent.setdefault(p_dom, []).append(dom)
+    for p_dom, subs in fanout_by_parent.items():
+        if len(subs) >= 3:
+            logger.warning(
+                f"Possible unlisted multi-tenant provider: '{p_dom}' matched {len(subs)} distinct subdomains "
+                f"({sorted(subs)[:5]}). Review and add to the Global Multi Tenant Builders sheet "
+                f"(MULTI_TENANT_SUFFIXES_SHEET_ID) or EXTRA_MULTI_TENANT_SUFFIXES if it is a hosting/builder platform."
+            )
 
     return results
 
