@@ -1,6 +1,16 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-31] Global Country-by-Country Multi-Tenant Builders Expansion (447 Providers)
+Files changed:
+- `common/multi_tenant_suffixes.txt`
+- `Temp_Test/build_global_multitenant_sheet.py` (local sync script; gitignored under `Temp_Test/`)
+- `Temp_Test/test_public_suffix_and_multitenant.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+Completed a two-wave global regional research sweep covering North America, UK/AU/NZ, Western Europe, Nordics, Central & Eastern Europe, Balkans, Russia/CIS, LATAM, Turkey/MENA/Iran, Sub-Saharan Africa, South Asia, Southeast Asia, Greater China, Japan, South Korea, global SaaS/LMS/docs/staging/free-hosting platforms, 35 Webnode country TLDs, 14 `123website.*` / `123hjemmeside.*` multi-country PSL rules, and 71 Google Blogspot country TLDs. Expanded `Global Multi Tenant Builders - Dictionary` (`17_Ew-ISZ989Nn48DIDXh-NRqFkQUp8LJbEeMukQ_L3s`, `A1:E448`) and offline mirror `common/multi_tenant_suffixes.txt` from 238 → **447** unique providers (`91` in bundled PSL + `356` override-only). Strictly excluded bare corporate domains and path-only platforms.
+Related tests:
+- `python3 -m unittest Temp_Test/test_public_suffix_and_multitenant.py -v` (4/4 PASS)
+
 ## [2026-12-31] Expand Multi-Tenant Builders Dictionary to 238 Global & Regional Providers
 Files changed:
 - `common/multi_tenant_suffixes.txt`
