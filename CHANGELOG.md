@@ -1,6 +1,15 @@
 # CHANGELOG
 All notable changes to this project are documented here.
 
+## [2026-12-31] Expand Multi-Tenant Builders Dictionary to 238 Global & Regional Providers
+Files changed:
+- `common/multi_tenant_suffixes.txt`
+- `Temp_Test/test_public_suffix_and_multitenant.py` (local test; gitignored under `Temp_Test/`)
+Reason:
+Researched regional/local website builders, e-commerce storefronts, free shared hosting networks, blogs, and PaaS/AI app builders across India, SEA, Greater China, Japan, South Korea, Europe, Russia/CIS, LATAM, MENA, and Africa. Expanded `Global Multi Tenant Builders - Dictionary` (`17_Ew-ISZ989Nn48DIDXh-NRqFkQUp8LJbEeMukQ_L3s`, `A1:E239` with `Name`, `URL`, `Region`, `Category`, `In Bundled PSL?`) and offline mirror `common/multi_tenant_suffixes.txt` from 126 → **238** unique providers (`74` in bundled PSL + `164` override-only). Excluded bare corporate domains (`wix.com`, `hostinger.com`, `canva.com`, `github.com`, `google.com`, `reg.ru`, `beget.com`) and path-only platforms (`naver.com`, `note.com`, `dotpe.in`, `selar.co`, `instamojo.com`, `topmate.io`).
+Related tests:
+- `python3 -m unittest Temp_Test/test_public_suffix_and_multitenant.py -v` (4/4 PASS)
+
 ## [2026-12-31] Global Multi-Tenant Hosting Suffix & PSL Resolver
 Files changed:
 - `common/public_suffix.py` (new)

@@ -1,131 +1,243 @@
 # Offline fallback mirror of Global Multi Tenant Builders - Dictionary
 # Primary live editable source is loaded via env MULTI_TENANT_SUFFIXES_SHEET_ID (gid=MULTI_TENANT_SUFFIXES_GID).
 # Optional hot-additions without editing this file: .env EXTRA_MULTI_TENANT_SUFFIXES=foo.app,bar.site
-# Format: one normalized suffix per line (NEVER add bare corporate domains like wix.com, hostinger.com, github.com).
+# Format: one normalized suffix per line (NEVER add bare corporate domains like wix.com, hostinger.com, github.com, reg.ru).
 
-wixsite.com  # Wix (Free Site)
-wixstudio.com  # Wix Studio
-wixstatic.com  # Wix Static
-canva.site  # Canva Site
-my.canva.site  # Canva My Site
-hostingersite.com  # Hostinger Site Builder
-zyrosite.com  # Hostinger / Zyro
-godaddysites.com  # GoDaddy Sites
-webflow.io  # Webflow
-framer.website  # Framer Website
-framer.app  # Framer App
-notion.site  # Notion Site
-carrd.co  # Carrd
-squarespace.com  # Squarespace (Preview / Site)
-weebly.com  # Weebly
-strikingly.com  # Strikingly
-jimdosite.com  # Jimdo Site
-webnode.page  # Webnode Page
-webnode.com  # Webnode
-site123.me  # SITE123
-ueniweb.com  # UENI
-yolasite.com  # Yola
-cargo.site  # Cargo
-tilda.ws  # Tilda (ws)
-tilda.cc  # Tilda (cc)
-studio.site  # Studio Site
-tiiny.site  # Tiiny Site
-odoo.com  # Odoo
-zohosites.com  # Zoho Sites
-business.site  # Google Business Site
-sites.google.com  # Google Sites
-softr.app  # Softr
-glide.page  # Glide Page
-glideapp.io  # Glide App
-bubbleapps.io  # Bubble
-flutterflow.app  # FlutterFlow
-typedream.app  # Typedream
-umso.co  # Umso
-dorik.io  # Dorik
-unicornplatform.page  # Unicorn Platform
-read.cv  # Read.cv
-my.salesforce-sites.com  # Salesforce Sites
-force.com  # Salesforce Force.com
-kesug.com  # InfinityFree (kesug)
-epizy.com  # InfinityFree (epizy)
-infinityfreeapp.com  # InfinityFree App
-rf.gd  # InfinityFree (rf.gd)
-free.nf  # InfinityFree (free.nf)
-42web.io  # InfinityFree (42web.io)
-great-site.net  # InfinityFree (great-site.net)
-lovestoblog.com  # InfinityFree (lovestoblog)
-wuaze.com  # InfinityFree (wuaze)
-unaux.com  # InfinityFree (unaux)
-ezyro.com  # InfinityFree (ezyro)
-totalh.net  # InfinityFree (totalh)
-000webhostapp.com  # 000webhost
-github.io  # GitHub Pages
-gitlab.io  # GitLab Pages
-bitbucket.io  # Bitbucket Pages
-codeberg.page  # Codeberg Pages
-pages.dev  # Cloudflare Pages
-workers.dev  # Cloudflare Workers
-r2.dev  # Cloudflare R2
-vercel.app  # Vercel
-netlify.app  # Netlify
-web.app  # Firebase Hosting (web.app)
-firebaseapp.com  # Firebase App
-onrender.com  # Render
-up.railway.app  # Railway (up.railway.app)
-railway.app  # Railway
-fly.dev  # Fly.io
-herokuapp.com  # Heroku
-pythonanywhere.com  # PythonAnywhere
-koyeb.app  # Koyeb
-ondigitalocean.app  # DigitalOcean App Platform
-glitch.me  # Glitch
-surge.sh  # Surge
-replit.app  # Replit App
-replit.dev  # Replit Dev
-bolt.host  # Bolt Host
-base44.app  # Base44
-lovable.app  # Lovable
-emergent.host  # Emergent Host
-manus.space  # Manus Space
-v0.app  # Vercel v0 App
-v0.dev  # Vercel v0 Dev
-streamlit.app  # Streamlit Cloud
-hf.space  # Hugging Face Spaces
-pantheonsite.io  # Pantheon
-azurewebsites.net  # Azure Web Apps
-azurestaticapps.net  # Azure Static Web Apps
-cloudfront.net  # AWS CloudFront
-s3.amazonaws.com  # AWS S3
-storage.googleapis.com  # Google Cloud Storage
-b-cdn.net  # Bunny CDN
-trycloudflare.com  # Cloudflare Tunnel
-ngrok-free.app  # ngrok Free
-myshopify.com  # Shopify
-shopifypreview.com  # Shopify Preview
-mybigcommerce.com  # BigCommerce
-bigcartel.com  # Big Cartel
-ecwid.com  # Ecwid
-mydukaan.io  # Dukaan
-dukaan.io  # Dukaan (dukaan.io)
-shoopy.in  # Shoopy
-bikayi.app  # Bikayi
-wordpress.com  # WordPress.com
-blogspot.com  # Blogger / Blogspot
-substack.com  # Substack
-beehiiv.com  # beehiiv
-medium.com  # Medium
-ghost.io  # Ghost
-gumroad.com  # Gumroad
-stan.store  # Stan Store
-linktr.ee  # Linktree
-bio.site  # Bio Site
-beacons.ai  # Beacons
-bento.me  # Bento
-imweb.me  # Imweb
-peraichi.com  # Peraichi
-base.shop  # BASE (Japan)
-stores.jp  # STORES.jp
-amebaownd.com  # Ameba Ownd
-hatenablog.com  # Hatena Blog
-tistory.com  # Tistory
-dothome.co.kr  # Dothome
+wixsite.com  # Wix (Free Site) [Global]
+wixstudio.com  # Wix Studio [Global]
+wixstatic.com  # Wix Static [Global]
+canva.site  # Canva Site [Global]
+my.canva.site  # Canva My Site [Global]
+my.canvasite.cn  # Canva Site (China) [China]
+hostingersite.com  # Hostinger Site Builder [Global]
+hostingerapp.com  # Hostinger Staging App [Global]
+zyrosite.com  # Hostinger / Zyro [Global]
+godaddysites.com  # GoDaddy Sites [Global]
+webflow.io  # Webflow [Global]
+framer.website  # Framer Website [Global]
+framer.app  # Framer App [Global]
+notion.site  # Notion Site [Global]
+carrd.co  # Carrd [Global]
+squarespace.com  # Squarespace (Preview / Site) [Global]
+square.site  # Square Online [Global]
+weebly.com  # Weebly [Global]
+strikingly.com  # Strikingly [Global]
+jimdosite.com  # Jimdo Site [Europe / Global]
+webnode.page  # Webnode Page [Europe / Global]
+webnode.com  # Webnode [Europe / Global]
+webnode.in  # Webnode (India) [India]
+webnode.es  # Webnode (Spain/LATAM) [Europe / LATAM]
+site123.me  # SITE123 [Global]
+ueniweb.com  # UENI [UK / Global]
+yolasite.com  # Yola [Global]
+cargo.site  # Cargo [Global]
+tilda.ws  # Tilda (ws) [CIS / Global]
+tilda.cc  # Tilda (cc) [CIS / Global]
+studio.site  # Studio Site [Japan / Global]
+tiiny.site  # Tiiny Site [Global]
+odoo.com  # Odoo [Europe / Global]
+zohosites.com  # Zoho Sites [India / Global]
+zohosites.in  # Zoho Sites (India) [India]
+business.site  # Google Business Site [Global]
+sites.google.com  # Google Sites [Global]
+softr.app  # Softr [Global]
+glide.page  # Glide Page [Global]
+glideapp.io  # Glide App [Global]
+bubbleapps.io  # Bubble [Global]
+flutterflow.app  # FlutterFlow [Global]
+typedream.app  # Typedream [Global]
+umso.co  # Umso [Global]
+dorik.io  # Dorik [Global]
+unicornplatform.page  # Unicorn Platform [Global]
+read.cv  # Read.cv [Global]
+my.salesforce-sites.com  # Salesforce Sites [Global]
+force.com  # Salesforce Force.com [Global]
+kesug.com  # InfinityFree (kesug) [Global]
+epizy.com  # InfinityFree (epizy) [Global]
+infinityfreeapp.com  # InfinityFree App [Global]
+infinityfree.me  # InfinityFree (me) [Global]
+rf.gd  # InfinityFree (rf.gd) [Global]
+free.nf  # InfinityFree (free.nf) [Global]
+42web.io  # InfinityFree (42web.io) [Global]
+great-site.net  # InfinityFree (great-site.net) [Global]
+lovestoblog.com  # InfinityFree (lovestoblog) [Global]
+wuaze.com  # InfinityFree (wuaze) [Global]
+unaux.com  # InfinityFree (unaux) [Global]
+ezyro.com  # InfinityFree (ezyro) [Global]
+totalh.net  # InfinityFree (totalh) [Global]
+is-best.net  # InfinityFree (is-best.net) [Global]
+iceiy.com  # InfinityFree (iceiy) [Global]
+ct.ws  # InfinityFree (ct.ws) [Global]
+site.je  # InfinityFree (site.je) [Global]
+gt.tc  # InfinityFree (gt.tc) [Global]
+gamer.gd  # InfinityFree (gamer.gd) [Global]
+page.gd  # InfinityFree (page.gd) [Global]
+xo.je  # InfinityFree (xo.je) [Global]
+000.pe  # InfinityFree (000.pe) [Global]
+freecluster.eu  # InfinityFree (freecluster.eu) [Global / Europe]
+oo.gd  # iFastNet / Byet (oo.gd) [Global]
+cc.nf  # iFastNet / Byet (cc.nf) [Global]
+es.ht  # iFastNet / Byet (es.ht) [Spain / Global]
+ar.nf  # iFastNet / Byet (ar.nf) [Argentina]
+in.nf  # iFastNet / Byet (in.nf) [India]
+it.nf  # iFastNet / Byet (it.nf) [Italy]
+mx.nf  # iFastNet / Byet (mx.nf) [Mexico]
+ro.nf  # iFastNet / Byet (ro.nf) [Romania]
+ru.nf  # iFastNet / Byet (ru.nf) [Russia / CIS]
+uk.nf  # iFastNet / Byet (uk.nf) [UK]
+webs.nf  # iFastNet / Byet (webs.nf) [Global]
+000webhostapp.com  # 000webhost (Legacy) [Global]
+atwebpages.com  # AwardSpace (atwebpages) [Global]
+mywebcommunity.org  # AwardSpace (mywebcommunity) [Global]
+medianewsonline.com  # AwardSpace (medianewsonline) [Global]
+myartsonline.com  # AwardSpace (myartsonline) [Global]
+onlinewebshop.net  # AwardSpace (onlinewebshop) [Global]
+freesite.host  # CloudAccess (freesite.host) [Global]
+helioho.st  # HelioHost [Global]
+neocities.org  # Neocities [Global]
+github.io  # GitHub Pages [Global]
+gitlab.io  # GitLab Pages [Global]
+bitbucket.io  # Bitbucket Pages [Global]
+codeberg.page  # Codeberg Pages [Europe / Global]
+gitee.io  # Gitee Pages [China]
+pages.dev  # Cloudflare Pages [Global]
+workers.dev  # Cloudflare Workers [Global]
+r2.dev  # Cloudflare R2 [Global]
+vercel.app  # Vercel [Global]
+netlify.app  # Netlify [Global]
+web.app  # Firebase Hosting (web.app) [Global]
+firebaseapp.com  # Firebase App [Global]
+onrender.com  # Render [Global]
+up.railway.app  # Railway (up.railway.app) [Global]
+railway.app  # Railway [Global]
+fly.dev  # Fly.io [Global]
+herokuapp.com  # Heroku [Global]
+pythonanywhere.com  # PythonAnywhere [Global]
+koyeb.app  # Koyeb [Europe / Global]
+ondigitalocean.app  # DigitalOcean App Platform [Global]
+deno.dev  # Deno Deploy [Global]
+convex.site  # Convex [Global]
+modal.run  # Modal [Global]
+glitch.me  # Glitch [Global]
+stackblitz.io  # StackBlitz [Global]
+webcontainer.io  # StackBlitz WebContainer [Global]
+csb.app  # CodeSandbox [Global]
+surge.sh  # Surge [Global]
+replit.app  # Replit App [Global]
+replit.dev  # Replit Dev [Global]
+bolt.host  # Bolt Host [Global]
+base44.app  # Base44 [Global]
+lovable.app  # Lovable [Global]
+emergent.host  # Emergent Host [Global]
+manus.space  # Manus Space [Global]
+v0.app  # Vercel v0 App [Global]
+v0.dev  # Vercel v0 Dev [Global]
+streamlit.app  # Streamlit Cloud [Global]
+hf.space  # Hugging Face Spaces [Global]
+pantheonsite.io  # Pantheon [Global]
+a2hosted.com  # A2 Hosting [Global]
+azurewebsites.net  # Azure Web Apps [Global]
+azurestaticapps.net  # Azure Static Web Apps [Global]
+cloudfront.net  # AWS CloudFront [Global]
+s3.amazonaws.com  # AWS S3 [Global]
+storage.googleapis.com  # Google Cloud Storage [Global]
+b-cdn.net  # Bunny CDN [Europe / Global]
+trycloudflare.com  # Cloudflare Tunnel [Global]
+ngrok-free.app  # ngrok Free [Global]
+wordpress.com  # WordPress.com [Global]
+blogspot.com  # Blogger / Blogspot [Global]
+substack.com  # Substack [Global]
+beehiiv.com  # beehiiv [Global]
+medium.com  # Medium [Global]
+ghost.io  # Ghost [Global]
+bearblog.dev  # Bear Blog [Global]
+livejournal.com  # LiveJournal [Global / CIS]
+gumroad.com  # Gumroad [Global]
+stan.store  # Stan Store [Global]
+graphy.com  # Graphy [India / Global]
+linktr.ee  # Linktree [Global]
+bio.site  # Bio Site [Global]
+beacons.ai  # Beacons [Global]
+bento.me  # Bento [Global]
+myshopify.com  # Shopify [Global]
+shopifypreview.com  # Shopify Preview [Global]
+mybigcommerce.com  # BigCommerce [Global]
+bigcartel.com  # Big Cartel [Global]
+ecwid.com  # Ecwid [Global]
+mydukaan.io  # Dukaan [India]
+dukaan.io  # Dukaan (alt) [India]
+shoopy.in  # Shoopy [India]
+bikayi.app  # Bikayi [India]
+easystore.co  # EasyStore [Malaysia / SEA]
+myshopline.com  # Shopline (myshopline) [HK / Taiwan / SEA]
+shoplineapp.com  # Shopline (shoplineapp) [HK / Taiwan / SEA]
+cyberbiz.co  # Cyberbiz [Taiwan]
+myharavan.com  # Haravan [Vietnam]
+sapo.vn  # Sapo [Vietnam]
+lnw.shop  # LnwShop (lnw.shop) [Thailand]
+lnwshop.com  # LnwShop (lnwshop.com) [Thailand]
+base.shop  # BASE (base.shop) [Japan]
+thebase.in  # BASE (thebase.in) [Japan]
+buyshop.jp  # BASE (buyshop.jp) [Japan]
+fashionstore.jp  # BASE (fashionstore.jp) [Japan]
+kawaiishop.jp  # BASE (kawaiishop.jp) [Japan]
+theshop.jp  # BASE (theshop.jp) [Japan]
+shopselect.net  # BASE (shopselect.net) [Japan]
+stores.jp  # STORES.jp [Japan]
+peraichi.com  # Peraichi [Japan]
+amebaownd.com  # Ameba Ownd [Japan]
+hatenablog.com  # Hatena Blog [Japan]
+livedoor.blog  # Livedoor Blog [Japan]
+livedoor.jp  # Livedoor (legacy) [Japan]
+blog.fc2.com  # FC2 Blog [Japan]
+exblog.jp  # Excite Blog (Exblog) [Japan]
+seesaa.net  # Seesaa Blog [Japan]
+sakura.ne.jp  # Sakura Internet [Japan]
+lolipop.jp  # Lolipop! [Japan]
+xsrv.jp  # Xserver [Japan]
+crayonsite.info  # Crayon Site [Japan]
+imweb.me  # Imweb [South Korea]
+tistory.com  # Tistory [South Korea]
+cafe24.com  # Cafe24 [South Korea]
+cafe24shop.com  # Cafe24 Shop [South Korea]
+sixshop.com  # Sixshop [South Korea]
+dothome.co.kr  # Dothome [South Korea]
+altervista.org  # Altervista [Italy / Europe]
+free.fr  # Free.fr (Pages Perso) [France]
+bplaced.net  # bplaced (.net) [Germany / Europe]
+bplaced.de  # bplaced (.de) [Germany]
+bplaced.at  # bplaced (.at) [Austria]
+alwaysdata.net  # Alwaysdata [France / Europe]
+cleverapps.io  # Clever Cloud [France / Europe]
+cyon.site  # Cyon Site [Switzerland]
+cyon.link  # Cyon Link [Switzerland]
+e-monsite.com  # e-monsite [France]
+over-blog.com  # Over-Blog [France]
+canalblog.com  # CanalBlog [France]
+n.nu  # n.nu [Sweden / Nordics]
+store.dk  # Store.dk [Denmark]
+ecommerce-shop.pl  # ecommerce-shop.pl [Poland]
+ucoz.ru  # uCoz (.ru) [Russia / CIS]
+ucoz.net  # uCoz (.net) [CIS / Global]
+ucoz.com  # uCoz (.com) [CIS / Global]
+narod.ru  # Narod.ru (uCoz legacy) [Russia / CIS]
+beget.app  # Beget App [Russia / CIS]
+beget.tech  # Beget Tech [Russia / CIS]
+myinsales.ru  # InSales [Russia / CIS]
+nethouse.ru  # Nethouse (.ru) [Russia / CIS]
+nethouse.me  # Nethouse (.me) [CIS / Global]
+lpmotor.ru  # LPMotor [Russia / CIS]
+flexbe.ru  # Flexbe [Russia / CIS]
+vigbo.com  # Vigbo [CIS / Global]
+bazium.com  # Bazium [CIS]
+prom.ua  # Prom.ua [Ukraine]
+satu.kz  # Satu.kz [Kazakhstan]
+deal.by  # Deal.by [Belarus]
+tiu.ru  # Tiu.ru (legacy) [Russia]
+tiendanube.com  # Tiendanube [LATAM]
+nuvem.shop  # Nuvemshop [Brazil]
+lojaintegrada.com.br  # Loja Integrada [Brazil]
+lojajetc.com  # Loja JETC [Brazil]
+salla.sa  # Salla [Saudi Arabia / MENA]
+zid.store  # Zid [Saudi Arabia / MENA]
+flutterwave.store  # Flutterwave Store [Nigeria / Africa]
